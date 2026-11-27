@@ -1,46 +1,46 @@
-# BayLink AIPing API Integration
+# BayLink 接入 AIPing API 设计说明
 
-## Goal
+## 目标
 
-Replace the simulated AI activity planning, translation, and community recommendation behavior with requests to AIPing while retaining the current assistant page layout and existing community data.
+将 AI 活动策划、翻译和社群推荐从本地模拟行为改为调用 AIPing，同时保留现有助手页面布局和社群数据。
 
-## Architecture
+## 架构
 
-- Add a Vercel serverless function at `/api/ai` as the only server-side gateway to AIPing.
-- The function sends non-streaming chat-completion requests to `https://aiping.cn/api/v1/chat/completions` with the `Authorization: Bearer` header.
-- Read the AIPing credential from `AIPING_API_KEY` and the one configurable text model ID from `AIPING_MODEL`. Keep both out of the browser bundle and source control.
-- Use `.env.local` for local secrets and Vercel environment variables for deployments. Document required values in a non-secret example file.
-- Keep the frontend talking only to the same-origin `/api/ai` endpoint. Use the Vercel development runtime for local end-to-end testing of serverless functions.
+- 新增 Vercel Serverless Function `/api/ai`，作为唯一访问 AIPing 的服务端入口。
+- 函数通过 `Authorization: Bearer` 请求头，向 `https://aiping.cn/api/v1/chat/completions` 发送非流式对话请求。
+- 从 `AIPING_API_KEY` 读取 AIPing 密钥，从 `AIPING_MODEL` 读取可配置的文本模型 ID。二者都不进入浏览器代码或版本库。
+- 本地密钥放在 `.env.local`，线上密钥放在 Vercel 环境变量中；用不含密钥的示例文件说明所需配置。
+- 前端只访问同源的 `/api/ai`。本地端到端测试使用 Vercel 开发运行时。
 
-## Request and response flow
+## 请求与响应流程
 
-The endpoint accepts a fixed task discriminator and task-specific input. It does not accept arbitrary system prompts or a model override from the browser.
+接口仅接受固定的任务类型和对应输入，不接受浏览器传入的任意系统提示词或模型覆盖值。
 
-- `plan`: accept the existing activity type, participant count, budget, and city. Ask the model for a JSON plan compatible with the existing activity-plan card, then validate and render those fields in the current card.
-- `translate`: accept text and the selected target language. Return the translated text in the existing translation result surface.
-- `recommend`: use the current user's selected interests and the existing community records as context. Ask the model to rank and explain only supplied community IDs. The client resolves those IDs back to existing records; unknown IDs are discarded.
+- `plan`：接收现有表单中的活动类型、人数、预算和城市。要求模型返回与当前活动方案卡片兼容的 JSON，并校验后展示。
+- `translate`：接收文本和目标语言，在现有翻译结果区域展示译文。
+- `recommend`：使用当前用户已选兴趣和现有社群记录作为上下文。要求模型只对传入的社群 ID 排序并给出推荐理由；客户端再根据这些 ID 查找现有社群数据，丢弃未知 ID。
 
-The endpoint validates task inputs and model output. The client shows a loading state during a request and a recoverable error when configuration, network access, or upstream generation fails. It preserves existing navigation and interaction behavior outside these AI actions.
+接口会校验任务输入与模型输出。请求期间前端显示加载状态；配置缺失、网络问题或上游生成失败时显示可重试的错误提示。除上述 AI 操作外，保留现有导航与交互行为。
 
-## Security and cost controls
+## 安全与费用控制
 
-- Never expose `AIPING_API_KEY` to client code, HTML, or browser-visible configuration.
-- Limit request size, accepted task fields, and generated token count. Return a generic client error while keeping provider credentials and raw upstream diagnostics in server logs only.
-- The app currently has no account system, so the design does not claim per-user authorization or rate limiting. Create a dedicated AIPing key for BayLink and set a monthly quota in AIPing; its documentation says keys support fixed and monthly-refreshing limits.
-- AIPing's account quota is the cost ceiling for public requests. Platform-level request throttling can be added later if deployment traffic requires it.
+- `AIPING_API_KEY` 不得暴露给前端代码、HTML 或浏览器可见配置。
+- 限制请求体大小、允许的任务字段和生成 token 数量。向客户端返回通用错误；服务端日志中保留诊断信息，但不记录密钥。
+- 当前应用没有账号系统，因此本设计不宣称具备用户级授权或限流。为 BayLink 单独创建 AIPing Key，并在 AIPing 设置月度额度；官方文档说明 Key 支持固定额度和每月刷新额度。
+- AIPing 的 Key 额度作为公开请求的费用上限。如部署流量增长，再增加平台级请求限流。
 
-## Model selection
+## 模型选择
 
-One text chat-completion model is sufficient for all three tasks. The model ID remains configurable so the account owner can choose an available Chinese-capable model from AIPing without a code change. No embedding, image, or audio model is required for the current data and UI.
+三个功能共用一个文本对话模型即可。模型 ID 保持可配置，账号持有人可从 AIPing 中选择支持中文的模型，无需改代码。依据当前界面和数据，不需要嵌入、图像或语音模型。
 
-## Verification
+## 验证
 
-- Verify task validation and response mapping for plan, translation, and recommendation.
-- Verify missing credentials, malformed model output, upstream failure, and oversized input return safe errors.
-- Run the production build and exercise the serverless endpoint locally with the Vercel development runtime.
-- A live AIPing call requires a user-configured API key and model ID; no key is stored in the repository or requested in chat.
+- 验证活动策划、翻译和社群推荐三种任务的输入校验与响应映射。
+- 验证密钥缺失、模型输出格式错误、上游失败和输入超长时返回安全错误。
+- 运行生产构建，并使用 Vercel 开发运行时在本地调用 Serverless Function。
+- 真实 AIPing 调用需要用户自行配置 API Key 和模型 ID；密钥不会存入版本库，也不会在聊天中索取。
 
-## References
+## 参考资料
 
-- [AIPing text model API](https://aiping.cn/docs/API/text-models)
-- [AIPing API key and quota guidance](https://aiping.cn/docs/API/API-Key)
+- [AIPing 文本模型 API](https://aiping.cn/docs/API/text-models)
+- [AIPing API Key 与额度说明](https://aiping.cn/docs/API/API-Key)
