@@ -448,7 +448,7 @@ function CommunitiesPage({
         onAdd={onAddExternal}
         onOpen={onOpenExternal}
         onRemove={onRemoveExternal}
-        onDiscover={onExternalDiscover}
+        onDiscover={() => onOpenAgent('external-search', '浏览外部社群 Demo 示例')}
       />
     </div>
   }
@@ -760,7 +760,7 @@ function AssistantPage(props: {
     </div> : mode === '社群推荐' ? <div className="recommendation-page"><div className="recommendation-head"><div><span className="tool-kicker"><Compass size={15} />社群推荐</span><h2>按兴趣发现社群。</h2><p>推荐仅从当前已有社群中筛选。</p></div></div>
       <form className="external-assistant-search" onSubmit={findCommunities}><Search size={15} /><input value={query} onChange={(change) => setQuery(change.target.value)} placeholder="输入兴趣或城市" aria-label="输入兴趣或城市" /><button className="button button-dark" type="submit" disabled={busy}>{busy ? '正在查找…' : '发现社群'}</button></form>
       {error ? <p role="alert">{error}</p> : recommendations.length ? <div className="recommendation-grid">{recommendations.map(({ community, reason }) => <article className="recommendation-card" key={community.id}><img src={community.cover} alt="" /><div className="recommendation-card-copy"><span className="community-category">{community.category} · {community.city}</span><h3>{community.name}</h3><p>{reason}</p></div></article>)}</div> : <div className="result-empty"><h3>输入兴趣，看看有哪些社群。</h3><p>推荐结果来自现有社群资料，不会自动创建成员关系。</p></div>}
-    </div> : <ExternalAssistantPanel mode={mode} content={props.externalContent} />}
+    </div> : <ExternalAssistantPanel key={mode} mode={mode} content={props.externalContent} />}
   </div>
 }
 
