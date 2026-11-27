@@ -23,7 +23,6 @@ export type Post = {
   likes: number
   comments: number
   liked?: boolean
-  translation?: string
 }
 
 export type EventItem = {
@@ -177,7 +176,6 @@ export const initialPosts: Post[] = [
     image: 'https://images.unsplash.com/photo-1519608487953-e999c86e7455?auto=format&fit=crop&w=1400&q=88',
     likes: 36,
     comments: 8,
-    translation: 'Last week I spent two hours wandering through Sham Shui Po. My favorite spot turned out to be this quiet little lane. See you in Nantou this Saturday — bring the lens you use most lately.',
   },
   {
     id: 102,
@@ -189,7 +187,6 @@ export const initialPosts: Post[] = [
     image: 'https://images.unsplash.com/photo-1535223289827-42f1e9919769?auto=format&fit=crop&w=1400&q=88',
     likes: 24,
     comments: 5,
-    translation: 'I turned an ordinary commute into something slightly dreamlike for the first time. Maybe we can try “familiar places, unfamiliar perspectives” at next week’s workshop.',
   },
   {
     id: 103,
@@ -200,7 +197,6 @@ export const initialPosts: Post[] = [
     text: '我们把阳台收拾出来了。现在终于有地方一起晒太阳、喝咖啡，也顺便讨论下一次寝室大扫除。',
     likes: 12,
     comments: 3,
-    translation: 'We finally tidied up the balcony. There’s now room to sit in the sun, have coffee, and talk about our next dorm clean-up.',
   },
 ]
 

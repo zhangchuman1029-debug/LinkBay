@@ -14,10 +14,10 @@ import {
   Clock3,
   Compass,
   Copy,
+  ExternalLink,
   Globe2,
   Heart,
   ImagePlus,
-  Languages,
   MapPin,
   Menu,
   MessageCircle,
@@ -30,7 +30,6 @@ import {
   ShieldCheck,
   Sparkles,
   UsersRound,
-  WandSparkles,
   X,
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
@@ -45,11 +44,17 @@ import {
   type EventItem,
   type Post,
 } from './data/mock'
+import { requestCommunityRecommendations, resolveCommunityRecommendations } from './services/ai.js'
+import { agentService, inferTask } from './services/agent.js'
+import type { CommunityDraft, EventPlan, PlanInput, Task } from './services/agent.js'
+import { externalDemoContent } from './data/externalDemo'
+import { ExternalCommunitiesPage, ExternalCommunityDetail, platformLabel } from './components/ExternalCommunities'
+import { hasExternalCommunityUrl, readExternalCommunities, removeExternalCommunity, saveExternalCommunity } from './services/externalCommunities.js'
+import type { ExternalCommunity, ExternalCommunityContent } from './services/externalCommunities.js'
 
-type Screen = 'communities' | 'feed' | 'events' | 'assistant' | 'profile' | 'detail'
+type Screen = 'communities' | 'feed' | 'events' | 'assistant' | 'profile' | 'detail' | 'external-detail'
 type ModalKind = 'create' | 'verify' | 'event' | 'post' | 'settings' | null
-
-const navigation: { id: Exclude<Screen, 'detail'>; label: string; shortLabel: string; icon: typeof Compass }[] = [
+const navigation: { id: Exclude<Screen, 'detail' | 'external-detail'>; label: string; shortLabel: string; icon: typeof Compass }[] = [
   { id: 'communities', label: '社群', shortLabel: '社群', icon: Compass },
   { id: 'feed', label: '动态', shortLabel: '动态', icon: MessageCircle },
   { id: 'events', label: '活动', shortLabel: '活动', icon: CalendarDays },
@@ -72,8 +77,22 @@ function App() {
   const [toast, setToast] = useState('')
   const [search, setSearch] = useState('')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [assistantTask, setAssistantTask] = useState<Task | undefined>()
+  const [assistantPrompt, setAssistantPrompt] = useState('')
+  const [agentOrigin, setAgentOrigin] = useState<Screen>('communities')
+  const [agentDraft, setAgentDraft] = useState<CommunityDraft | undefined>()
+  const [externalCommunities, setExternalCommunities] = useState<ExternalCommunity[]>(() => {
+    try {
+      return readExternalCommunities(window.localStorage, 'baylink-demo-user')
+    } catch {
+      return []
+    }
+  })
+  const [selectedExternalCommunityId, setSelectedExternalCommunityId] = useState('')
+  const [communityCategory, setCommunityCategory] = useState<'my' | 'external'>('my')
 
   const selectedCommunity = communities.find((community) => community.id === selectedCommunityId) ?? communities[0]
+  const selectedExternalCommunity = externalCommunities.find((community) => community.id === selectedExternalCommunityId)
   const joinedCommunities = communities.filter((community) => community.joined)
 
   function showToast(message: string) {
@@ -86,9 +105,73 @@ function App() {
     setMobileMenuOpen(false)
   }
 
+  function openAgent(task?: Task, prompt = '') {
+    if (task === 'create') { setAgentDraft(undefined); setModal('create'); return }
+    setAgentOrigin(screen)
+    setAssistantTask(task)
+    setAssistantPrompt(prompt)
+    navigate('assistant')
+  }
+
+  function saveAgentPlan(plan: EventPlan, input: PlanInput) {
+    const communityId = input.communityId || selectedCommunityId
+    const community = communities.find((item) => item.id === communityId)
+    const nextEvent: EventItem = {
+      id: Date.now(),
+      communityId,
+      title: plan.title,
+      date: input.date.includes('-') ? input.date.slice(5).replace('-', '.') : input.date,
+      weekday: '待确认',
+      time: '时间待确认',
+      place: input.location,
+      city: input.city,
+      attendees: 0,
+      capacity: input.participants,
+      cover: community?.cover ?? imageSet.city,
+      tag: input.eventType,
+      host: community?.name ?? 'BayLink 活动草稿',
+      price: `预算上限 ¥${input.budget}`,
+    }
+    setEvents((current) => [nextEvent, ...current])
+    showToast('活动方案已保存到活动列表')
+  }
+
   function openCommunity(community: Community) {
     setSelectedCommunityId(community.id)
     navigate('detail')
+  }
+
+  function addExternalCommunity(community: ExternalCommunity) {
+    try {
+      if (hasExternalCommunityUrl(window.localStorage, 'baylink-demo-user', community.externalUrl)) {
+        showToast('这个社群链接已经添加过了')
+        return
+      }
+      saveExternalCommunity(window.localStorage, community)
+      setExternalCommunities(readExternalCommunities(window.localStorage, 'baylink-demo-user'))
+      showToast('链接已保存，尚未获得平台授权')
+    } catch {
+      showToast('暂时无法保存链接，请检查浏览器存储设置')
+    }
+  }
+
+  function openExternalCommunity(community: ExternalCommunity) {
+    setSelectedExternalCommunityId(community.id)
+    setCommunityCategory('external')
+    navigate('external-detail')
+  }
+
+  function removeExternal(community: ExternalCommunity) {
+    try {
+      const removed = removeExternalCommunity(window.localStorage, community.id, 'baylink-demo-user')
+      if (!removed) return
+      setExternalCommunities(readExternalCommunities(window.localStorage, 'baylink-demo-user'))
+      setScreen('communities')
+      setCommunityCategory('external')
+      showToast('外部社群链接和本地缓存已移除')
+    } catch {
+      showToast('移除失败，请稍后重试')
+    }
   }
 
   function addCommunity(community: Community) {
@@ -147,7 +230,14 @@ function App() {
     return communities.filter((community) => `${community.name} ${community.category} ${community.city}`.toLowerCase().includes(query))
   }, [communities, search])
 
-  const mainContent = screen === 'detail'
+  const mainContent = screen === 'external-detail' && selectedExternalCommunity
+    ? <ExternalCommunityDetail
+        community={selectedExternalCommunity}
+        content={externalDemoContent.filter((item) => item.externalCommunityId === selectedExternalCommunity.id)}
+        onBack={() => { setCommunityCategory('external'); navigate('communities') }}
+        onRemove={() => removeExternal(selectedExternalCommunity)}
+      />
+    : screen === 'detail'
     ? <CommunityDetail
         community={selectedCommunity}
         posts={posts.filter((post) => post.communityId === selectedCommunity.id)}
@@ -160,15 +250,24 @@ function App() {
     : screen === 'communities'
       ? <CommunitiesPage
           communities={communities}
+          externalCommunities={externalCommunities}
+          category={communityCategory}
+          onCategoryChange={setCommunityCategory}
+          onAddExternal={addExternalCommunity}
+          onOpenExternal={openExternalCommunity}
+          onRemoveExternal={removeExternal}
+          onExternalDiscover={() => { setCommunityCategory('external'); navigate('communities') }}
           events={events}
           onOpenCommunity={openCommunity}
           onOpenEvent={openEvent}
           onVerify={(community) => { setSelectedCommunityId(community.id); setModal('verify') }}
           onCreate={() => setModal('create')}
+          onOpenAgent={openAgent}
         />
       : screen === 'feed'
         ? <FeedPage
             communities={communities}
+            externalContent={externalDemoContent}
             posts={posts}
             onLike={toggleLike}
             onCreate={() => setModal('post')}
@@ -177,7 +276,22 @@ function App() {
         : screen === 'events'
           ? <EventsPage events={events} communities={communities} onOpenEvent={openEvent} onCreate={() => setModal('event')} />
           : screen === 'assistant'
-            ? <AssistantPage onToast={showToast} />
+            ? <AssistantPage
+                key={`${assistantTask ?? 'agent'}-${assistantPrompt}`}
+                task={assistantTask}
+                initialPrompt={assistantPrompt}
+                context={agentOrigin === 'detail' ? selectedCommunity : undefined}
+                origin={agentOrigin}
+                interests={currentUser.interests}
+                communities={communities}
+                events={events}
+                onBack={() => navigate(agentOrigin)}
+                onOpenCommunity={openCommunity}
+                onCreateCommunity={(draft) => { setAgentDraft(draft); setModal('create') }}
+                onSavePlan={saveAgentPlan}
+                externalContent={externalDemoContent}
+                onToast={showToast}
+              />
             : <ProfilePage communities={joinedCommunities} onOpenCommunity={openCommunity} onSettings={() => setModal('settings')} />
 
   return (
@@ -185,7 +299,7 @@ function App() {
       <aside className={cn('sidebar', mobileMenuOpen && 'sidebar-open')}>
         <div className="brand-lockup" onClick={() => navigate('communities')} role="button" tabIndex={0}>
           <span className="brand-mark"><span /><span /><span /></span>
-          <span className="brand-name">湾聚 <b>Link</b></span>
+          <span className="brand-name">BayLink</span>
         </div>
 
         <div className="sidebar-caption">空间</div>
@@ -230,13 +344,13 @@ function App() {
         <header className="topbar">
           <button className="icon-button mobile-menu-button" aria-label="打开导航" onClick={() => setMobileMenuOpen((open) => !open)}><Menu size={20} /></button>
           <div className="breadcrumbs">
-            <span>湾聚 Link</span>
+            <span>BayLink</span>
             {screen === 'detail' && <><ChevronRight size={14} /><span className="breadcrumb-current">{selectedCommunity.name}</span></>}
           </div>
           <div className="topbar-actions">
             <div className="search-wrap">
               <Search size={17} />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="找社群、活动或同好" aria-label="搜索社群和活动" />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索社群、兴趣或活动..." aria-label="搜索社群和活动" />
               {search && <button aria-label="清除搜索" onClick={() => setSearch('')}><X size={14} /></button>}
               {search && <div className="search-results">
                 <div className="search-result-label">社群</div>
@@ -247,6 +361,7 @@ function App() {
                 )) : <p>没有找到相关社群</p>}
               </div>}
             </div>
+            <button className="topbar-agent-button" onClick={() => openAgent()} aria-label="打开 BayLink AI"><span className="topbar-agent-orb"><Sparkles size={14} /></span><span>问 BayLink AI</span></button>
             <button className="topbar-bell icon-button" aria-label="通知" onClick={() => showToast('你暂时没有新的通知')}><Bell size={18} /><i /></button>
             <button className="topbar-avatar" aria-label="打开个人资料" onClick={() => navigate('profile')}><img src={currentUser.avatar} alt="" /></button>
           </div>
@@ -256,7 +371,7 @@ function App() {
       </div>
 
       <MobileNav screen={screen} onNavigate={navigate} />
-      {modal === 'create' && <CreateCommunityModal onClose={() => setModal(null)} onComplete={addCommunity} />}
+      {modal === 'create' && <CreateCommunityModal initialDraft={agentDraft} onClose={() => { setModal(null); setAgentDraft(undefined) }} onComplete={(community) => { addCommunity(community); setAgentDraft(undefined) }} />}
       {modal === 'verify' && <VerificationModal community={selectedCommunity} onClose={() => setModal(null)} onToast={showToast} />}
       {modal === 'post' && <CreatePostModal community={selectedCommunity} communities={joinedCommunities} onClose={() => setModal(null)} onPublish={publishPost} />}
       {modal === 'event' && (selectedEvent
@@ -288,33 +403,72 @@ function PageHeading({ eyebrow, title, subtitle, action }: { eyebrow?: string; t
 
 function CommunitiesPage({
   communities,
+  externalCommunities,
+  category,
+  onCategoryChange,
+  onAddExternal,
+  onOpenExternal,
+  onRemoveExternal,
+  onExternalDiscover,
   events,
   onOpenCommunity,
   onOpenEvent,
   onVerify,
   onCreate,
+  onOpenAgent,
 }: {
   communities: Community[]
+  externalCommunities: ExternalCommunity[]
+  category: 'my' | 'external'
+  onCategoryChange: (category: 'my' | 'external') => void
+  onAddExternal: (community: ExternalCommunity) => void
+  onOpenExternal: (community: ExternalCommunity) => void
+  onRemoveExternal: (community: ExternalCommunity) => void
+  onExternalDiscover: () => void
   events: EventItem[]
   onOpenCommunity: (community: Community) => void
   onOpenEvent: (event: EventItem) => void
   onVerify: (community: Community) => void
   onCreate: () => void
+  onOpenAgent: (task?: Task, prompt?: string) => void
 }) {
   const myCommunities = communities.filter((community) => community.joined)
   const discovery = communities.filter((community) => !community.joined)
   const featuredEvent = events[0]
 
+  if (category === 'external') {
+    return <div className="external-communities-layout">
+      <div className="community-category-tabs" role="tablist" aria-label="社群分类">
+        <button role="tab" aria-selected="false" onClick={() => onCategoryChange('my')}>My Communities</button>
+        <button role="tab" aria-selected="true" className="active">External Communities <span>{externalCommunities.length}</span></button>
+      </div>
+      <ExternalCommunitiesPage
+        ownerId="baylink-demo-user"
+        communities={externalCommunities}
+        onAdd={onAddExternal}
+        onOpen={onOpenExternal}
+        onRemove={onRemoveExternal}
+        onDiscover={onExternalDiscover}
+      />
+    </div>
+  }
+
   return <div className="content-grid communities-layout">
     <section className="main-column">
+      <div className="community-category-tabs" role="tablist" aria-label="社群分类">
+        <button role="tab" aria-selected="true" className="active">My Communities</button>
+        <button role="tab" aria-selected="false" onClick={() => onCategoryChange('external')}>External Communities <span>{externalCommunities.length}</span></button>
+      </div>
       <div className="welcome-row">
         <div>
-          <div className="eyebrow"><span className="eyebrow-dot" /> 2026 年 11 月 · 深圳</div>
-          <h1>把喜欢的事，<br className="small-only" />和喜欢的人一起做。</h1>
-          <p>从一次真实的相遇开始，慢慢认识这座城市里的同好。</p>
+          <div className="eyebrow"><span className="eyebrow-dot" /> CONNECT BEYOND BOUNDARIES</div>
+          <h1>让每一次相遇，<br className="small-only" />都有连接的可能。</h1>
+          <p>发现同频的人，加入有趣的社群，让线下的相遇延续到线上。</p>
         </div>
         <button className="button button-dark" onClick={onCreate}><Plus size={17} />创建社群</button>
       </div>
+
+      <HomepageAgentCard onOpenAgent={onOpenAgent} />
 
       <section className="feature-event" onClick={() => onOpenEvent(featuredEvent)} role="button" tabIndex={0}>
         <img src={imageSet.city} alt="夜色里的城市街景" />
@@ -336,15 +490,16 @@ function CommunitiesPage({
       </section>
 
       <section className="section-block discover-block">
-        <SectionTitle title="也许你会喜欢" detail="根据你选择的兴趣，为你找到附近的同好。" action={<button className="text-action" onClick={() => onVerify(discovery[0] ?? communities[0])}>线下认证 <QrCode size={15} /></button>} />
+        <SectionTitle title="探索社群" detail="根据你选择的兴趣，为你找到附近的同好。" action={<button className="text-action" onClick={() => onVerify(discovery[0] ?? communities[0])}>线下认证 <QrCode size={15} /></button>} />
         <div className="discover-row">
           {discovery.map((community) => <DiscoverCard key={community.id} community={community} onClick={() => onVerify(community)} />)}
+          <button className="external-discovery-card" onClick={onExternalDiscover}><span><Globe2 size={20} /></span><b>发现外部社群</b><small>浏览其他平台的公开或授权社群</small><ArrowUpRight size={16} /></button>
         </div>
       </section>
     </section>
 
     <aside className="right-column home-aside">
-      <div className="aside-heading"><span>最近发生</span><button onClick={() => onOpenEvent(featuredEvent)}>全部活动 <ArrowRight size={14} /></button></div>
+      <div className="aside-heading"><span>附近正在发生</span><button onClick={() => onOpenEvent(featuredEvent)}>全部活动 <ArrowRight size={14} /></button></div>
       <div className="upcoming-list">
         {events.slice(0, 3).map((event) => <UpcomingEvent key={event.id} event={event} onClick={() => onOpenEvent(event)} />)}
       </div>
@@ -357,6 +512,29 @@ function CommunitiesPage({
       <div className="aside-tip"><Sparkles size={16} /><p>社群从线下开始。<br /><span>每一位新成员，都经由现场相遇。</span></p></div>
     </aside>
   </div>
+}
+
+function HomepageAgentCard({ onOpenAgent }: { onOpenAgent: (task?: Task, prompt?: string) => void }) {
+  const [prompt, setPrompt] = useState('')
+  const quickActions: Array<{ label: string; task: Task; icon: typeof Compass; prompt: string }> = [
+    { label: '发现社群', task: 'discover', icon: Compass, prompt: '帮我发现一个适合我的社群' },
+    { label: '策划活动', task: 'plan', icon: CalendarDays, prompt: '帮我策划一场活动' },
+    { label: '创建社群', task: 'create', icon: Plus, prompt: '帮我创建一个社群' },
+  ]
+  return <section className="homepage-agent" aria-label="BayLink AI 社群向导">
+    <div className="homepage-agent-art"><span className="agent-orb-glow" /><span className="agent-orb"><i /><b /><em /></span><span className="agent-orb-ring ring-one" /><span className="agent-orb-ring ring-two" /></div>
+    <div className="homepage-agent-content">
+      <div className="homepage-agent-kicker"><Sparkles size={13} /> BayLink AI <span>·</span> Community Agent</div>
+      <h2>你好，我是 BayLink AI。</h2>
+      <p>今天想开启怎样的连接？发现同频的人，策划有趣的活动，或者从零建立一个社群。</p>
+      <form className="homepage-agent-input" onSubmit={(event) => { event.preventDefault(); if (prompt.trim()) onOpenAgent(inferTask(prompt), prompt.trim()) }}>
+        <input aria-label="给 BayLink AI 发消息" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="告诉我你想做什么..." />
+        <button type="submit" disabled={!prompt.trim()} aria-label="发送消息"><ArrowRight size={16} /></button>
+      </form>
+      <div className="homepage-agent-actions">{quickActions.map(({ label, task, icon: Icon, prompt: taskPrompt }) => <button key={task} onClick={() => onOpenAgent(task, taskPrompt)}><Icon size={14} />{label}<ArrowUpRight size={11} /></button>)}</div>
+    </div>
+    <span className="homepage-agent-glass" />
+  </section>
 }
 
 function SectionTitle({ title, detail, action }: { title: string; detail?: string; action?: React.ReactNode }) {
@@ -394,50 +572,59 @@ function AvatarStack({ count = 4, compact = false }: { count?: number; compact?:
   </div>
 }
 
-function FeedPage({ communities, posts, onLike, onCreate, onOpenCommunity }: {
+function FeedPage({ communities, posts, externalContent, onLike, onCreate, onOpenCommunity }: {
   communities: Community[]
   posts: Post[]
+  externalContent: ExternalCommunityContent[]
   onLike: (id: number) => void
   onCreate: () => void
   onOpenCommunity: (id: string) => void
 }) {
-  const [filter, setFilter] = useState('全部社群')
-  const [translated, setTranslated] = useState<number[]>([])
-  const filteredPosts = posts.filter((post) => filter === '全部社群' || communities.find((community) => community.id === post.communityId)?.name === filter)
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'internal' | 'external'>('all')
+  const [communityFilter, setCommunityFilter] = useState('全部社群')
+  const filteredPosts = posts.filter((post) => sourceFilter !== 'external' && (communityFilter === '全部社群' || communities.find((community) => community.id === post.communityId)?.name === communityFilter))
+  const filteredExternalContent = sourceFilter !== 'internal' ? externalContent : []
 
   return <div className="narrow-page">
     <PageHeading eyebrow="共同经历，慢慢沉淀" title="动态" subtitle="看看你所在的社群，最近分享了什么。" action={<button className="button button-dark" onClick={onCreate}><Plus size={16} />写一条</button>} />
-    <div className="feed-toolbar"><div className="filter-select"><UsersRound size={15} /><select value={filter} onChange={(event) => setFilter(event.target.value)}><option>全部社群</option>{communities.filter((community) => community.joined).map((community) => <option key={community.id}>{community.name}</option>)}</select><ChevronDown size={14} /></div><button className="feed-sort" onClick={() => setFilter('全部社群')}>最近发布 <ChevronDown size={14} /></button></div>
+    <div className="feed-toolbar"><div className="feed-filters"><div className="filter-select"><UsersRound size={15} /><select aria-label="动态来源" value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value as typeof sourceFilter)}><option value="all">全部动态</option><option value="internal">My Communities</option><option value="external">External Communities</option></select><ChevronDown size={14} /></div>{sourceFilter !== 'external' && <div className="filter-select"><select aria-label="BayLink 社群筛选" value={communityFilter} onChange={(event) => setCommunityFilter(event.target.value)}><option>全部社群</option>{communities.filter((community) => community.joined).map((community) => <option key={community.id}>{community.name}</option>)}</select><ChevronDown size={14} /></div>}</div><button className="feed-sort" onClick={() => { setSourceFilter('all'); setCommunityFilter('全部社群') }}>重置筛选 <ChevronDown size={14} /></button></div>
     <div className="feed-stream">
-      {filteredPosts.length ? filteredPosts.map((post) => <PostCard
+      {filteredPosts.map((post) => <PostCard
         key={post.id}
         post={post}
         community={communities.find((community) => community.id === post.communityId)}
         onLike={() => onLike(post.id)}
         onOpenCommunity={() => onOpenCommunity(post.communityId)}
-        translated={translated.includes(post.id)}
-        onTranslate={() => setTranslated((current) => current.includes(post.id) ? current.filter((id) => id !== post.id) : [...current, post.id])}
-      />) : <EmptyState title="这里暂时安静" detail="这个社群还没有新的动态。" />}
+      />)}
+      {filteredExternalContent.map((item) => <ExternalFeedCard key={item.id} item={item} />)}
+      {!filteredPosts.length && !filteredExternalContent.length && <EmptyState title="这里暂时安静" detail="这个社群还没有新的动态。" />}
     </div>
   </div>
 }
 
-function PostCard({ post, community, onLike, onOpenCommunity, translated, onTranslate }: {
+function ExternalFeedCard({ item }: { item: (typeof externalDemoContent)[number] }) {
+  return <article className="post-card external-feed-card">
+    <div className="external-feed-source"><span className={`external-platform-mark platform-${item.platform}`}>{item.platform.slice(0, 1).toUpperCase()}</span><div><b>{platformLabel(item.platform)} · {item.communityName}</b><small>External Community <span className="demo-label">Demo</span></small></div></div>
+    <p className="external-feed-text">{item.content}</p>
+    <div className="external-feed-meta">{item.authorName && <span>Original Author · {item.authorName}</span>}<span>{item.originalTimestamp ? `演示时间 · ${new Date(item.originalTimestamp).toLocaleString()}` : 'Original timestamp unavailable'}</span></div>
+    <div className="external-feed-footer"><span><Globe2 size={13} />来源内容为演示数据</span>{item.originalUrl ? <a href={item.originalUrl} target="_blank" rel="noopener noreferrer">打开原始内容 <ExternalLink size={13} /></a> : <span className="external-source-unavailable">Source link unavailable · Demo</span>}</div>
+  </article>
+}
+
+function PostCard({ post, community, onLike, onOpenCommunity }: {
   post: Post
   community?: Community
   onLike: () => void
   onOpenCommunity: () => void
-  translated: boolean
-  onTranslate: () => void
 }) {
   const [commentsOpen, setCommentsOpen] = useState(false)
   const [commentText, setCommentText] = useState('')
   const [comments, setComments] = useState(['这条光线太好看了。', '我也想去，下次带我！'])
   return <article className="post-card">
     <div className="post-head"><img className="post-author-avatar" src={post.avatar} alt={post.author} /><div className="post-author-copy"><b>{post.author}{post.role && <span className="author-role">{post.role}</span>}</b><small><button onClick={onOpenCommunity}>{community?.name ?? '社群'}</button><span>·</span>{post.time}</small></div><button className="icon-button tiny post-more" aria-label="更多动态操作"><MoreHorizontal size={18} /></button></div>
-    <p className="post-text">{translated && post.translation ? post.translation : post.text}</p>
+    <p className="post-text">{post.text}</p>
     {post.image && <button className="post-image" onClick={() => setCommentsOpen((open) => !open)}><img src={post.image} alt="社群成员分享的活动照片" /></button>}
-    <div className="post-tools"><button className={cn(post.liked && 'tool-liked')} onClick={onLike}><Heart size={17} fill={post.liked ? 'currentColor' : 'none'} />{post.likes}</button><button onClick={() => setCommentsOpen((open) => !open)}><MessageCircle size={17} />{post.comments + comments.length - 2}</button><button onClick={onTranslate}><Languages size={17} />{translated ? '查看原文' : '翻译'}</button><button className="post-share" onClick={() => navigator.clipboard?.writeText(window.location.href)}><ArrowUpRight size={16} /></button></div>
+    <div className="post-tools"><button className={cn(post.liked && 'tool-liked')} onClick={onLike}><Heart size={17} fill={post.liked ? 'currentColor' : 'none'} />{post.likes}</button><button onClick={() => setCommentsOpen((open) => !open)}><MessageCircle size={17} />{post.comments + comments.length - 2}</button><button className="post-share" onClick={() => navigator.clipboard?.writeText(window.location.href)}><ArrowUpRight size={16} /></button></div>
     {commentsOpen && <div className="comments-panel"><div className="comments-list">{comments.map((comment, index) => <p key={`${comment}-${index}`}><b>{index === 0 ? 'Mia' : 'Leo'}</b><span>{comment}</span></p>)}</div><form onSubmit={(event) => { event.preventDefault(); if (commentText.trim()) { setComments((current) => [...current, commentText.trim()]); setCommentText('') } }}><input value={commentText} onChange={(event) => setCommentText(event.target.value)} placeholder="留一句友善的话…" /><button aria-label="发送评论"><Send size={15} /></button></form></div>}
   </article>
 }
@@ -482,7 +669,7 @@ function CommunityDetail({ community, posts, events, onLike, onOpenEvent, onCrea
     <div className="community-subbar"><div className="community-tab-list">{tabs.map((item) => <button key={item} className={cn(tab === item && 'community-tab-active')} onClick={() => setTab(item)}>{item}{item === '动态' && <span>{posts.length}</span>}</button>)}</div><div className="community-subbar-right"><AvatarStack count={4} compact /><span>{community.members} 位成员</span><button className="button button-dark button-small" onClick={() => onToast('请在社群现场展示邀请二维码')}>邀请成员 <Plus size={15} /></button></div></div>
     <div className="community-detail-grid">
       <section className="detail-main">
-        {tab === '动态' && <><button className="create-post-inline" onClick={onCreatePost}><img src={currentUser.avatar} alt="" /><span>分享一段共同经历…</span><ImagePlus size={18} /></button><div className="feed-stream detail-feed">{posts.length ? posts.map((post) => <PostCard key={post.id} post={post} community={community} onLike={() => onLike(post.id)} onOpenCommunity={() => undefined} translated={false} onTranslate={() => onToast('已准备好翻译')} />) : <EmptyState title="社群刚刚相遇" detail="发布第一条动态，让共同经历开始沉淀。" />}</div></>}
+        {tab === '动态' && <><button className="create-post-inline" onClick={onCreatePost}><img src={currentUser.avatar} alt="" /><span>分享一段共同经历…</span><ImagePlus size={18} /></button><div className="feed-stream detail-feed">{posts.length ? posts.map((post) => <PostCard key={post.id} post={post} community={community} onLike={() => onLike(post.id)} onOpenCommunity={() => undefined} />) : <EmptyState title="社群刚刚相遇" detail="发布第一条动态，让共同经历开始沉淀。" />}</div></>}
         {tab === '活动' && <div className="detail-tab-content"><SectionTitle title="社群活动" detail="在线下见面，让共同兴趣发生。" action={<button className="text-action" onClick={() => onToast('活动创建表单已打开')}>发布活动 <Plus size={15} /></button>} />{events.length ? <div className="events-list detail-events">{events.map((event) => <EventCard key={event.id} event={event} community={community} onClick={() => onOpenEvent(event)} />)}</div> : <EmptyState title="还没有安排活动" detail="约一次线下见面，认识社群里的新朋友。" />}</div>}
         {tab === '成员' && <div className="detail-tab-content"><SectionTitle title="一起在这里的人" detail={`${community.members} 位成员，因为相似的兴趣相聚。`} /><div className="member-grid">{communityMembers.map((member) => <article className="member-card" key={member.name}><img src={member.image} alt={member.name} /><div><b>{member.name}</b><span>{member.role}</span></div><button className="icon-button tiny" onClick={() => onToast(`已打开 ${member.name} 的个人资料`)}><ArrowUpRight size={15} /></button></article>)}</div></div>}
         {tab === '关于' && <div className="detail-tab-content about-content"><span className="community-category">关于这个社群</span><h2>从线下相遇开始，<br />保持对城市的好奇。</h2><p>{community.description} 这里欢迎愿意分享、愿意倾听，也愿意在合适的时机一起出门的人。</p><div className="about-facts"><span><MapPin size={16} />常驻城市 <b>{community.city}</b></span><span><UsersRound size={16} />社群成员 <b>{community.members} 位</b></span><span><ShieldCheck size={16} />加入方式 <b>现场扫码认证</b></span></div></div>}
@@ -492,41 +679,110 @@ function CommunityDetail({ community, posts, events, onLike, onOpenEvent, onCrea
   </div>
 }
 
-function AssistantPage({ onToast }: { onToast: (message: string) => void }) {
-  const [mode, setMode] = useState<'活动策划' | '翻译' | '社群推荐'>('活动策划')
-  const [eventType, setEventType] = useState('城市漫步')
-  const [participants, setParticipants] = useState('12')
-  const [budget, setBudget] = useState('800')
-  const [city, setCity] = useState('深圳')
-  const [generated, setGenerated] = useState(false)
-  const [translation, setTranslation] = useState('这个周末，想和大家一起在城市里慢慢走走，顺便拍下最近喜欢的街景。')
-  const [translatedOutput, setTranslatedOutput] = useState('')
-  const [language, setLanguage] = useState('繁体中文')
+type AssistantMode = '活动策划' | '社群推荐' | '外部搜索' | '跨社群摘要' | '活动发现'
 
-  function generatePlan(event: React.FormEvent) {
+function AssistantPage(props: {
+  task?: Task
+  initialPrompt: string
+  context?: Community
+  interests: string[]
+  communities: Community[]
+  events: EventItem[]
+  externalContent: ExternalCommunityContent[]
+  origin: Screen
+  onBack: () => void
+  onOpenCommunity: (community: Community) => void
+  onCreateCommunity: (draft: CommunityDraft) => void
+  onSavePlan: (plan: EventPlan, input: PlanInput) => void
+  onToast: (message: string) => void
+}) {
+  const { task, initialPrompt, interests, communities } = props
+  const initialMode: AssistantMode = task === 'discover' ? '社群推荐'
+    : task === 'external-search' ? '外部搜索'
+      : task === 'cross-community-summary' ? '跨社群摘要'
+        : task === 'event-discovery' ? '活动发现'
+          : '活动策划'
+  const [mode, setMode] = useState<AssistantMode>(initialMode)
+  const [eventType, setEventType] = useState('城市漫步')
+  const [participants, setParticipants] = useState(12)
+  const [budget, setBudget] = useState(800)
+  const [city, setCity] = useState(props.context?.city.split(/[ ·,，]/)[0] ?? '深圳')
+  const [query, setQuery] = useState(initialPrompt || interests.slice(0, 3).join('、'))
+  const [plan, setPlan] = useState<EventPlan | null>(null)
+  const [recommendations, setRecommendations] = useState<Array<{ community: Community; reason: string }>>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function generatePlan(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setGenerated(true)
+    setBusy(true)
+    setError('')
+    setPlan(null)
+    try {
+      setPlan(await agentService.plan({ eventType, participants, budget, city, date: '', location: city }))
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : '活动方案暂时不可用，请稍后重试。')
+    } finally {
+      setBusy(false)
+    }
   }
 
-  function runTranslation(event: React.FormEvent) {
+  async function findCommunities(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setTranslatedOutput(language === '繁体中文'
-      ? '這個週末，想和大家一起在城市裡慢慢走走，順便拍下最近喜歡的街景。'
-      : 'This weekend, I’d love to take a slow walk around the city with everyone and photograph the street corners we’ve been enjoying lately.')
+    setBusy(true)
+    setError('')
+    setRecommendations([])
+    const candidates = communities.filter((community) => !community.joined).slice(0, 50)
+    try {
+      const response = await requestCommunityRecommendations({
+        interests: [...interests, ...query.split(/[、，,\s]+/)].filter(Boolean).slice(0, 10),
+        communities: candidates.map(({ id, name, category, city: communityCity, description }) => ({ id, name, category, city: communityCity, description })),
+      })
+      setRecommendations(resolveCommunityRecommendations(response.items, candidates))
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : '社群推荐暂时不可用，请稍后重试。')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return <div className="assistant-page">
-    <div className="assistant-intro"><span className="ai-orbit"><Sparkles size={23} /></span><div className="eyebrow">让想法更容易发生</div><h1>湾聚 AI 助手</h1><p>帮你找到同好、安排见面，也让不同语言的人更自然地交流。</p></div>
-    <div className="assistant-tabs">{(['活动策划', '翻译', '社群推荐'] as const).map((item, index) => <button key={item} className={cn(mode === item && 'assistant-tab-active')} onClick={() => { setMode(item); setGenerated(false); setTranslatedOutput('') }}><span>{index === 0 ? <CalendarDays size={17} /> : index === 1 ? <Languages size={17} /> : <Compass size={17} />}</span>{item}<ArrowUpRight size={14} /></button>)}</div>
-    {mode === '活动策划' && <div className="assistant-tool-layout"><form className="assistant-form-card" onSubmit={generatePlan}><span className="tool-kicker"><WandSparkles size={15} />AI 活动策划</span><h2>下一次见面，<br />想做点什么？</h2><p>告诉我活动的基本条件，我来帮你搭一个可继续修改的方案。</p><label>活动类型<select value={eventType} onChange={(event) => setEventType(event.target.value)}><option>城市漫步</option><option>咖啡围桌</option><option>AI 创作工作坊</option><option>周末徒步</option></select></label><div className="form-two-col"><label>参与人数<input type="number" min="2" value={participants} onChange={(event) => setParticipants(event.target.value)} /></label><label>预算上限<input type="number" min="0" value={budget} onChange={(event) => setBudget(event.target.value)} /></label></div><div className="form-two-col"><label>活动城市<select value={city} onChange={(event) => setCity(event.target.value)}><option>深圳</option><option>香港</option><option>广州</option><option>澳门</option></select></label><label>活动日期<input type="date" defaultValue="2026-12-05" /></label></div><button className="button button-dark button-full" type="submit"><Sparkles size={16} />生成活动灵感</button><span className="ai-disclaimer"><ShieldCheck size={13} />AI 只提供建议，最终安排由组织者确认。</span></form>
-      <div className="assistant-result-card">{generated ? <ActivityPlan eventType={eventType} participants={participants} budget={budget} city={city} onToast={onToast} /> : <div className="result-empty"><div className="result-illustration"><span /><span /><span /><i><Sparkles size={17} /></i></div><span className="eyebrow">一份还没开始的计划</span><h3>把你的想法写下来，<br />活动就有了第一步。</h3><p>你可以从一个主题、一座城市，或一群想见面的人开始。</p><div className="suggestion-pills"><button onClick={() => setEventType('咖啡围桌')}>找个地方聊聊天 <ArrowUpRight size={13} /></button><button onClick={() => setEventType('AI 创作工作坊')}>一起做点创作 <ArrowUpRight size={13} /></button></div></div>}</div></div>}
-    {mode === '翻译' && <div className="translation-layout"><form className="translation-input-card" onSubmit={runTranslation}><span className="tool-kicker"><Languages size={15} />多语言交流</span><h2>让想法，跨过语言。</h2><label>目标语言<select value={language} onChange={(event) => setLanguage(event.target.value)}><option>繁体中文</option><option>English</option><option>简体中文</option></select></label><textarea value={translation} onChange={(event) => setTranslation(event.target.value)} placeholder="写下你想表达的话…" required />{!translation && <span className="sample-hint">试试粘贴社群动态、活动介绍或一段留言。</span>}<button className="button button-dark" type="submit"><Languages size={16} />开始翻译</button></form><div className="translation-output-card"><div className="output-card-head"><span className="eyebrow">翻译结果</span><button className="icon-button tiny" onClick={() => { if (translatedOutput) { navigator.clipboard?.writeText(translatedOutput); onToast('翻译结果已复制') } }}><Copy size={15} /></button></div>{translatedOutput ? <><p>{translatedOutput}</p><div className="translation-output-foot"><span><Check size={14} />原文已保留</span><button onClick={() => { navigator.clipboard?.writeText(translatedOutput); onToast('翻译结果已复制') }}>复制译文 <Copy size={13} /></button></div></> : <div className="translation-placeholder"><Globe2 size={24} /><span>翻译会显示在这里</span><small>原文始终保留，可随时切换查看。</small></div>}</div></div>}
-    {mode === '社群推荐' && <div className="recommendation-page"><div className="recommendation-head"><div><span className="tool-kicker"><Compass size={15} />为你的兴趣找个地方</span><h2>城市里有一些人，<br />可能和你喜欢同样的事。</h2><p>根据你主动选择的兴趣，看看附近正在发生什么。</p></div><button className="button button-outline" onClick={() => onToast('兴趣设置已保存')}><Settings2 size={16} />调整偏好</button></div><div className="interest-chips"><span>独立创作</span><span>城市漫步</span><span>AI 影像</span><span>咖啡</span><span className="interest-city"><MapPin size={13} />深圳 · 香港</span></div><div className="recommendation-grid">{starterCommunities.filter((community) => !community.joined).map((community, index) => <article className="recommendation-card" key={community.id}><img src={community.cover} alt="" /><div className="recommendation-card-copy"><span className="community-category">{index === 0 ? '和你的兴趣有 3 处重合' : '附近正在活动'}</span><h3>{community.name}</h3><p>{community.description}</p><div className="recommendation-card-foot"><span><MapPin size={13} />{community.city}</span><button onClick={() => onToast('推荐社群需通过线下邀请加入')}>了解社群 <ArrowUpRight size={14} /></button></div></div></article>)}</div><div className="recommendation-principle"><ShieldCheck size={17} /><span>推荐不会自动建立成员关系。加入社群仍需通过线下邀请与现场认证。</span></div></div>}
+    <div className="assistant-intro"><span className="ai-orbit"><Sparkles size={23} /></span><div className="eyebrow">CONNECT BEYOND BOUNDARIES</div><h1>BayLink AI 助手</h1><p>为活动构思安排，也根据兴趣发现社群。</p></div>
+    <div className="assistant-tabs">{(['活动策划', '社群推荐', '外部搜索', '跨社群摘要', '活动发现'] as const).map((item) => <button key={item} className={cn(mode === item && 'assistant-tab-active')} onClick={() => { setMode(item); setError('') }}><span>{item === '活动策划' || item === '活动发现' ? <CalendarDays size={17} /> : item === '社群推荐' || item === '跨社群摘要' ? <Compass size={17} /> : <Globe2 size={17} />}</span>{item}<ArrowUpRight size={14} /></button>)}</div>
+    {mode === '活动策划' ? <div className="assistant-tool-layout">
+      <form className="assistant-form-card" onSubmit={generatePlan}><span className="tool-kicker"><Sparkles size={15} />活动策划</span><h2>为下一次相聚<br />整理一些灵感。</h2><p>填写活动的基本条件，AI 会协助生成一份可继续调整的初稿。</p>
+        <label>活动类型<select value={eventType} onChange={(change) => setEventType(change.target.value)}><option>城市漫步</option><option>咖啡围桌</option><option>创作工作坊</option><option>周末徒步</option></select></label>
+        <div className="form-two-col"><label>参与人数<input type="number" min="2" max="200" value={participants} onChange={(change) => setParticipants(Number(change.target.value))} required /></label><label>预算上限<input type="number" min="0" max="20000" value={budget} onChange={(change) => setBudget(Number(change.target.value))} required /></label></div>
+        <label>活动城市<select value={city} onChange={(change) => setCity(change.target.value)}><option>深圳</option><option>香港</option><option>广州</option><option>澳门</option></select></label>
+        <button className="button button-dark button-full" type="submit" disabled={busy}><Sparkles size={16} />{busy ? '正在整理…' : '生成活动灵感'}</button><span className="ai-disclaimer"><ShieldCheck size={13} />内容为建议，具体安排由组织者确认。</span>
+      </form>
+      <div className="assistant-result-card">{error ? <div className="result-empty"><h3>{error}</h3><p>请稍后重试。</p></div> : plan ? <div className="activity-plan"><span className="eyebrow">活动灵感 · {plan.source === 'live' ? 'AI 生成' : '演示方案'}</span><h2>{city} · {eventType}</h2><p>{plan.lead}</p>{plan.timeline.map((item) => <div className="plan-timeline-item" key={`${item.time}-${item.title}`}><b>{item.time}　{item.title}</b><p>{item.description}</p></div>)}<div className="plan-budget">{plan.budget.map((item) => <div key={item.label}><span>{item.label}</span><b>¥{item.amount}</b></div>)}</div></div> : <div className="result-empty"><span className="eyebrow">从一个想法开始</span><h3>填好条件，<br />一起安排一次见面。</h3><p>生成的内容只是活动初稿，方便你和社群成员继续讨论。</p></div>}</div>
+    </div> : mode === '社群推荐' ? <div className="recommendation-page"><div className="recommendation-head"><div><span className="tool-kicker"><Compass size={15} />社群推荐</span><h2>按兴趣发现社群。</h2><p>推荐仅从当前已有社群中筛选。</p></div></div>
+      <form className="external-assistant-search" onSubmit={findCommunities}><Search size={15} /><input value={query} onChange={(change) => setQuery(change.target.value)} placeholder="输入兴趣或城市" aria-label="输入兴趣或城市" /><button className="button button-dark" type="submit" disabled={busy}>{busy ? '正在查找…' : '发现社群'}</button></form>
+      {error ? <p role="alert">{error}</p> : recommendations.length ? <div className="recommendation-grid">{recommendations.map(({ community, reason }) => <article className="recommendation-card" key={community.id}><img src={community.cover} alt="" /><div className="recommendation-card-copy"><span className="community-category">{community.category} · {community.city}</span><h3>{community.name}</h3><p>{reason}</p></div></article>)}</div> : <div className="result-empty"><h3>输入兴趣，看看有哪些社群。</h3><p>推荐结果来自现有社群资料，不会自动创建成员关系。</p></div>}
+    </div> : <ExternalAssistantPanel mode={mode} content={props.externalContent} />}
   </div>
 }
 
-function ActivityPlan({ eventType, participants, budget, city, onToast }: { eventType: string; participants: string; budget: string; city: string; onToast: (message: string) => void }) {
-  return <div className="activity-plan"><div className="plan-head"><div><span className="eyebrow">活动灵感 · 可编辑</span><h2>{city} · {eventType}</h2></div><button className="icon-button tiny" aria-label="更多活动操作"><MoreHorizontal size={18} /></button></div><p className="plan-lead">用一个轻松的下午，从熟悉的街区开始，给社群成员一点慢下来的时间。</p><div className="plan-summary"><span><UsersRound size={15} /><b>{participants || '12'}</b> 人</span><span><MapPin size={15} />{city}</span><span><span className="currency-mark">¥</span><b>{budget || '800'}</b> 以内</span></div><div className="plan-section"><h3>活动节奏</h3><div className="timeline"><div><i>15:00</i><span><b>在街角集合</b><small>简单认识彼此，选一条今天的路线。</small></span></div><div><i>15:30</i><span><b>慢慢走，随手拍</b><small>沿路发现 3 个有趣的小店或街景。</small></span></div><div><i>17:00</i><span><b>找张桌子坐下来</b><small>分享照片，也聊聊各自喜欢的城市角落。</small></span></div></div></div><div className="plan-section"><h3>预算大致分配</h3><div className="budget-row"><span>饮品与场地</span><b>¥ 480</b></div><div className="budget-bar"><i /></div><div className="budget-row"><span>活动物料与备用</span><b>¥ 320</b></div><div className="budget-bar"><i className="budget-bar-short" /></div></div><div className="plan-actions"><button className="button button-outline" onClick={() => onToast('活动方案已复制') }><Copy size={15} />复制方案</button><button className="button button-dark" onClick={() => onToast('活动草稿已保存，可继续编辑')}><CalendarPlus2 size={15} />保存为活动草稿</button></div></div>
+function ExternalAssistantPanel({ mode, content }: { mode: Exclude<AssistantMode, '活动策划' | '社群推荐'>; content: ExternalCommunityContent[] }) {
+  const [query, setQuery] = useState('')
+  const demoContent = content.filter((item) => item.isDemo && item.accessLevel === 'demo')
+  const selected = demoContent.filter((item) => mode !== '活动发现' || item.contentType === 'event')
+  const terms = query.toLowerCase().split(/[\s，。！？、,!?;；]+/).filter((term) => term.length > 1)
+  const results = mode === '跨社群摘要' || !terms.length
+    ? selected
+    : selected.filter((item) => terms.some((term) => `${item.communityName} ${item.content} ${item.platform}`.toLowerCase().includes(term)))
+  const title = mode === '外部搜索' ? 'External Community Search' : mode === '跨社群摘要' ? 'Cross-Community Summary' : 'Event Discovery'
+  const description = mode === '跨社群摘要'
+    ? `演示摘要依据 ${results.length} 条标记为 Demo 的样例内容整理。`
+    : '当前只展示 Demo 样例。BayLink 尚未连接真实平台内容。'
+
+  return <section className="external-assistant-panel">
+    <div className="external-assistant-heading"><span className="demo-label">DEMO MODE</span><h2>{title}</h2><p>{description}</p></div>
+    {mode === '外部搜索' && <label className="external-assistant-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索示例平台、社群或消息" aria-label="搜索外部 Demo 内容" /></label>}
+    {mode === '跨社群摘要' && <div className="external-summary-copy">{results.length ? results.map((item) => <p key={item.id}>“{item.content}” <span>— {item.communityName} · {platformLabel(item.platform)}</span></p>) : <p>当前没有可汇总的 Demo 内容。</p>}</div>}
+    {results.length ? <div className="external-assistant-results">{results.map((item) => <article className="external-assistant-card" key={item.id}><div className="external-assistant-card-source"><span className={`external-platform-mark platform-${item.platform}`}>{item.platform.slice(0, 1).toUpperCase()}</span><div><b>{platformLabel(item.platform)} · {item.communityName}</b><small>{item.contentType} · <span className="demo-label">Demo</span></small></div></div><p>{item.content}</p><div className="external-assistant-citation"><span>{item.authorName ? `Original Author · ${item.authorName}` : 'Original Author unavailable'}</span><span>{item.originalTimestamp ? `演示时间 · ${new Date(item.originalTimestamp).toLocaleString()}` : 'Timestamp unavailable'}</span><span>Original link unavailable · Demo</span></div></article>)}</div> : <EmptyState title="没有找到可展示的内容" detail="真实外部内容需要完成平台授权后才能搜索。" />}
+  </section>
 }
 
 function ProfilePage({ communities, onOpenCommunity, onSettings }: { communities: Community[]; onOpenCommunity: (community: Community) => void; onSettings: () => void }) {
@@ -551,12 +807,12 @@ function ModalHeader({ eyebrow, title, onClose }: { eyebrow?: string; title: str
   return <div className="modal-header"><div>{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2>{title}</h2></div><button className="icon-button" onClick={onClose} aria-label="关闭"><X size={18} /></button></div>
 }
 
-function CreateCommunityModal({ onClose, onComplete }: { onClose: () => void; onComplete: (community: Community) => void }) {
+function CreateCommunityModal({ initialDraft, onClose, onComplete }: { initialDraft?: CommunityDraft; onClose: () => void; onComplete: (community: Community) => void }) {
   const [step, setStep] = useState(1)
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [category, setCategory] = useState('兴趣活动')
-  const [city, setCity] = useState('深圳')
+  const [name, setName] = useState(initialDraft?.name ?? '')
+  const [description, setDescription] = useState(initialDraft?.description ?? '')
+  const [category, setCategory] = useState(initialDraft?.category ?? '兴趣活动')
+  const [city, setCity] = useState(initialDraft?.city ?? '深圳')
   const [visibility, setVisibility] = useState('社群成员可见')
   const [verified, setVerified] = useState(1)
   const [seconds, setSeconds] = useState(118)
