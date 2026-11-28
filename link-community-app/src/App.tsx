@@ -23,6 +23,7 @@ import {
   MessageCircle,
   MoreHorizontal,
   Plus,
+  Play,
   QrCode,
   ScanLine,
   Search,
@@ -55,7 +56,7 @@ import type { DiscoveredCommunity } from './components/CommunityDiscovery'
 import { AgentConversationPage } from './components/AgentConversationPage'
 import { createExternalCommunity, hasExternalCommunityUrl, readExternalCommunities, removeExternalCommunity, saveExternalCommunity } from './services/externalCommunities.js'
 import type { ExternalCommunity, ExternalCommunityContent } from './services/externalCommunities.js'
-import { canAccessAppScreen, clearDemoSession, readDemoSession } from './services/demoAuth.js'
+import { canAccessAppScreen, clearDemoSession, createGuestDemoSession, readDemoSession } from './services/demoAuth.js'
 import type { DemoAuthInput, DemoSession } from './services/demoAuth.js'
 import { localQrDemoHref } from './services/demoQr.js'
 import { normalizeInterests, readUserProfile, saveUserProfile } from './services/profile.js'
@@ -97,8 +98,12 @@ function App() {
     return true
   }
 
+  function startGuestDemo() {
+    setDemoSession(createGuestDemoSession())
+  }
+
   if (demoSession && canAccessAppScreen(demoSession, 'communities')) {
-    return <MemberSpace key={demoSession.email} userId={demoSession.email} onLogout={logoutDemo} />
+    return <MemberSpace key={demoSession.email} userId={demoSession.email} isGuest={demoSession.isGuest === true} onLogout={logoutDemo} />
   }
 
   return <div className="public-experience-shell">
@@ -108,20 +113,20 @@ function App() {
         <span className="brand-name">BayLink</span>
       </button>
       <div>
-        <button className="button button-text" onClick={() => setAuthMode('login')}>登录</button>
-        <button className="button button-dark" onClick={() => setAuthMode('register')}>注册 <ArrowRight size={15} /></button>
+        <button className="button button-outline public-top-guest" onClick={startGuestDemo}><Play size={13} />免登录体验</button>
+        <button className="button button-text" onClick={() => setAuthMode('login')}>登录 / 注册</button>
       </div>
     </header>
     <main>
       {authMode
-        ? <DemoAuthPage key={authMode} mode={authMode} onModeChange={setAuthMode} onBack={() => setAuthMode(null)} onSuccess={setDemoSession} />
-        : <PublicWelcomePage onOpenAuth={() => setAuthMode('login')} />}
+        ? <DemoAuthPage key={authMode} mode={authMode} onModeChange={setAuthMode} onBack={() => setAuthMode(null)} onSuccess={setDemoSession} onStartGuestDemo={startGuestDemo} />
+        : <PublicWelcomePage onOpenAuth={() => setAuthMode('login')} onStartGuestDemo={startGuestDemo} />}
     </main>
-    <footer className="public-footer"><ShieldCheck size={14} />登录或注册为演示流程，不会创建真实账户。</footer>
+    <footer className="public-footer"><ShieldCheck size={14} />可直接以访客身份体验，也可使用登录或注册演示流程。</footer>
   </div>
 }
 
-function MemberSpace({ userId, onLogout }: { userId: string; onLogout: () => boolean }) {
+function MemberSpace({ userId, isGuest, onLogout }: { userId: string; isGuest: boolean; onLogout: () => boolean }) {
   const [profile, setProfile] = useState<UserProfile>(() => {
     const fallback = { ...currentUser, pronouns: '她' }
     try {
@@ -383,7 +388,7 @@ function MemberSpace({ userId, onLogout }: { userId: string; onLogout: () => boo
                   onGoEvents={() => navigate('events')}
                   onToast={showToast}
                 />
-            : <ProfilePage profile={profile} communities={joinedCommunities} onOpenCommunity={openCommunity} onSettings={() => setModal('settings')} onEditProfile={() => setModal('profile-edit')} onLogout={logoutDemo} />
+            : <ProfilePage profile={profile} communities={joinedCommunities} isGuest={isGuest} onOpenCommunity={openCommunity} onSettings={() => setModal('settings')} onEditProfile={() => setModal('profile-edit')} onLogout={logoutDemo} />
 
   return (
     <div className="app-shell">
@@ -436,6 +441,7 @@ function MemberSpace({ userId, onLogout }: { userId: string; onLogout: () => boo
           <button className="icon-button mobile-menu-button" aria-label="打开导航" onClick={() => setMobileMenuOpen((open) => !open)}><Menu size={20} /></button>
           <div className="breadcrumbs">
             <span>BayLink</span>
+            {isGuest && <span className="guest-mode-badge">访客体验</span>}
             {screen === 'detail' && <><ChevronRight size={14} /><span className="breadcrumb-current">{selectedCommunity.name}</span></>}
           </div>
           <div className="topbar-actions">
@@ -802,9 +808,9 @@ function CommunityDetail({ community, profile, posts, events, onLike, onOpenEven
   </div>
 }
 
-function ProfilePage({ profile, communities, onOpenCommunity, onSettings, onEditProfile, onLogout }: { profile: UserProfile; communities: Community[]; onOpenCommunity: (community: Community) => void; onSettings: () => void; onEditProfile: () => void; onLogout: () => void }) {
+function ProfilePage({ profile, communities, isGuest, onOpenCommunity, onSettings, onEditProfile, onLogout }: { profile: UserProfile; communities: Community[]; isGuest: boolean; onOpenCommunity: (community: Community) => void; onSettings: () => void; onEditProfile: () => void; onLogout: () => void }) {
   return <div className="profile-page">
-    <PageHeading eyebrow="个人空间" title="我的" subtitle="你的兴趣、社群和共同经历。" action={<div className="profile-heading-actions"><button className="button button-text" onClick={onLogout}><LogOut size={15} />退出演示登录</button><button className="icon-button settings-button" aria-label="设置" onClick={onSettings}><Settings2 size={18} /></button></div>} />
+    <PageHeading eyebrow="个人空间" title="我的" subtitle="你的兴趣、社群和共同经历。" action={<div className="profile-heading-actions"><button className="button button-text" onClick={onLogout}><LogOut size={15} />{isGuest ? '退出访客体验' : '退出演示登录'}</button><button className="icon-button settings-button" aria-label="设置" onClick={onSettings}><Settings2 size={18} /></button></div>} />
     <section className="profile-hero-card">
       <div className="profile-cover" />
       <div className="profile-info">
