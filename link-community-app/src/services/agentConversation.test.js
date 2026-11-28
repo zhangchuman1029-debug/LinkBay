@@ -66,3 +66,12 @@ test('requests a valid participant count and budget range', async () => {
   const { getMissingPlanFields } = await import('./agentConversation.ts')
   assert.deepEqual(getMissingPlanFields({ theme: '漫展', city: '香港', participants: 500, budget: 30_000, date: '周末', location: '中环' }), ['人数', '预算'])
 })
+
+test('platform questions and unrelated follow-ups stay in chat while activity discovery stays available', async () => {
+  const { inferGuideIntent, resolveGuideIntent } = await import('./agentConversation.ts')
+  assert.equal(inferGuideIntent('BayLink 的社群是怎么加入的？'), 'help')
+  assert.equal(inferGuideIntent('这个周末香港有哪些摄影活动？'), 'event-discovery')
+  assert.equal(resolveGuideIntent('谢谢，你能介绍一下自己吗？', { city: '香港' }), 'help')
+  assert.equal(resolveGuideIntent('下周六，地点铜锣湾', { city: '香港' }), 'plan')
+  assert.equal(resolveGuideIntent('好，按建议来', { city: '香港' }), 'plan')
+})

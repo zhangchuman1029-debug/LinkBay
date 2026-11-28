@@ -47,7 +47,7 @@ import {
   type EventItem,
   type Post,
 } from './data/mock'
-import { inferTask } from './services/agent.js'
+import { AGENT_MESSAGE_LIMIT } from './services/agent.js'
 import type { CommunityDraft, EventPlan, PlanInput, Task } from './services/agent.js'
 import { externalDemoContent } from './data/externalDemo'
 import { ExternalCommunitiesPage, ExternalCommunityDetail, platformLabel } from './components/ExternalCommunities'
@@ -379,7 +379,6 @@ function MemberSpace({ userId, isGuest, onLogout }: { userId: string; isGuest: b
                   interests={profile.interests}
                   communities={communities}
                   events={events}
-                  externalCommunities={externalCommunities}
                   onBack={() => navigate(agentOrigin)}
                   onOpenCommunity={openCommunity}
                   onOpenEvent={openEvent}
@@ -655,8 +654,8 @@ function HomepageAgentCard({ onOpenAgent }: { onOpenAgent: (task?: Task, prompt?
       <div className="homepage-agent-kicker"><Sparkles size={13} /> BayLink AI <span>·</span> Community Agent</div>
       <h2>你好，我是 BayLink AI。</h2>
       <p>今天想开启怎样的连接？发现同频的人，策划有趣的活动，或者从零建立一个社群。</p>
-      <form className="homepage-agent-input" onSubmit={(event) => { event.preventDefault(); if (prompt.trim()) onOpenAgent(inferTask(prompt), prompt.trim()) }}>
-        <input aria-label="给 BayLink AI 发消息" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="告诉我你想做什么..." />
+      <form className="homepage-agent-input" onSubmit={(event) => { event.preventDefault(); if (prompt.trim()) onOpenAgent(undefined, prompt.trim()) }}>
+        <input aria-label="给 BayLink AI 发消息" maxLength={AGENT_MESSAGE_LIMIT} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="告诉我你想做什么..." />
         <button type="submit" disabled={!prompt.trim()} aria-label="发送消息"><ArrowRight size={16} /></button>
       </form>
       <div className="homepage-agent-actions">{quickActions.map(({ label, task, icon: Icon, prompt: taskPrompt }) => <button key={task} onClick={() => onOpenAgent(task, taskPrompt)}><Icon size={14} />{label}<ArrowUpRight size={11} /></button>)}</div>

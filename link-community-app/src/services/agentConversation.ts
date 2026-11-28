@@ -1,6 +1,6 @@
 import type { Community } from '../data/mock'
 
-export type GuideIntent = 'discover' | 'plan' | 'event-discovery' | 'create' | 'help'
+export type GuideIntent = 'discover' | 'plan' | 'event-discovery' | 'external-search' | 'create' | 'help'
 export type PlanDraft = {
   theme?: string
   city?: string
@@ -18,11 +18,26 @@ const interestTerms = [
 const themes = ['漫展', 'cosplay', '摄影', '徒步', '露营', '桌游', '咖啡', '读书会', '工作坊', '短片', '城市漫步', '羽毛球', '跑步', '烘焙']
 
 export function inferGuideIntent(text: string): GuideIntent {
-  if (/策划|规划|组织|安排|办一场|做一场|活动建议|活动方案|event plan/i.test(text)) return 'plan'
-  if (/发现活动|有哪些活动|活动推荐|活动安排|event discovery/i.test(text)) return 'event-discovery'
+  if (/怎么|如何|是什么|什么意思|介绍一下|能做什么|有什么功能|how\s|what\s/i.test(text)) return 'help'
+  if (/(搜索|查找|整理|汇总|摘要).{0,20}(外部社群|外部消息|跨社群|Telegram|Discord|WhatsApp)/i.test(text)) return 'external-search'
+  if (/(发现|查找|搜索|推荐|有哪些|想参加).{0,20}活动|活动推荐|event discovery/i.test(text)) return 'event-discovery'
+  if (/策划|规划|办一场|做一场|活动建议|活动方案|event plan/i.test(text) || /(?:组织|安排).{0,16}活动/.test(text)) return 'plan'
   if (/创建|建立|建个|成立|组建/.test(text) && /社群|社区|小组|社团/.test(text)) return 'create'
-  if (/社群|社区|小组|社团|同好|兴趣|加入|开放|推荐.*(群|社群)|community|group/i.test(text)) return 'discover'
+  if (/(?:找|发现|推荐|搜索|有哪些|想加入).{0,25}(?:社群|社区|小组|社团|同好)|(?:find|recommend).{0,25}(?:community|group)/i.test(text)) return 'discover'
   return 'help'
+}
+
+export function acceptsPlanDefaults(text: string): boolean {
+  return /^(?:好的?[，,\s]*)?(?:按建议(?:来)?|按你说的?(?:来)?|用默认值|你定|可以|好)[。.!！\s]*$/.test(text.trim())
+}
+
+export function resolveGuideIntent(text: string, pendingPlan: PlanDraft | null): GuideIntent {
+  const intent = inferGuideIntent(text)
+  if (intent !== 'help' || !pendingPlan) return intent
+  if (acceptsPlanDefaults(text)) return 'plan'
+  if (/[？?]|介绍|为什么|怎么|如何|是什么/.test(text)) return 'help'
+  const updated = mergePlanDetails(text, pendingPlan)
+  return Object.entries(updated).some(([key, value]) => pendingPlan[key as keyof PlanDraft] !== value) ? 'plan' : 'help'
 }
 
 export function discoverOpenCommunities<T extends Community>(communities: T[], query: string): T[] {

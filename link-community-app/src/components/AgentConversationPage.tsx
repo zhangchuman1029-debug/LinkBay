@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, CalendarDays, Compass, Copy, Plus, Send, ShieldCheck } from 'lucide-react'
 import { requestCommunityRecommendations, resolveCommunityRecommendations } from '../services/ai.js'
-import { agentService } from '../services/agent.js'
-import type { AgentSource, CommunityDraft, EventPlan, PlanInput, Task } from '../services/agent.js'
-import { buildPlanFollowUp, discoverOpenCommunities, getMissingPlanFields, inferGuideIntent, mergePlanDetails } from '../services/agentConversation.js'
+import { AGENT_MESSAGE_LIMIT, agentService } from '../services/agent.js'
+import type { CommunityDraft, EventPlan, PlanInput, Task } from '../services/agent.js'
+import { acceptsPlanDefaults, buildPlanFollowUp, discoverOpenCommunities, getMissingPlanFields, mergePlanDetails, resolveGuideIntent } from '../services/agentConversation.js'
 import type { PlanDraft } from '../services/agentConversation.js'
 import type { Community, EventItem } from '../data/mock'
-import type { ExternalCommunity } from '../services/externalCommunities.js'
+import { externalDemoContent } from '../data/externalDemo'
+import { platformLabel } from './ExternalCommunities'
 
 type GuideMessage = {
   id: number
@@ -17,7 +18,7 @@ type GuideMessage = {
   plan?: EventPlan
   planInput?: PlanInput
   events?: EventItem[]
-  sources?: AgentSource[]
+  demoContent?: typeof externalDemoContent
   action?: 'create' | 'events'
   retryPlan?: PlanDraft
 }
@@ -29,7 +30,6 @@ export function AgentConversationPage(props: {
   interests: string[]
   communities: Community[]
   events: EventItem[]
-  externalCommunities: ExternalCommunity[]
   onBack: () => void
   onOpenCommunity: (community: Community) => void
   onOpenEvent: (event: EventItem) => void
@@ -42,7 +42,6 @@ export function AgentConversationPage(props: {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [pendingPlan, setPendingPlan] = useState<PlanDraft | null>(null)
-  const [lastIntent, setLastIntent] = useState<'discover' | 'plan' | 'event-discovery' | 'create' | null>(null)
   const [lastDiscoveryQuery, setLastDiscoveryQuery] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
   const initialized = useRef(false)
@@ -59,7 +58,7 @@ export function AgentConversationPage(props: {
     if (initialized.current) return
     initialized.current = true
     if (props.initialPrompt.trim()) {
-      void sendToAgent(props.initialPrompt.trim())
+      void sendToAgent(props.initialPrompt.trim(), props.task)
     } else {
       addMessage({
         role: 'assistant',
@@ -71,24 +70,10 @@ export function AgentConversationPage(props: {
   }, [])
 
   async function discover(query: string) {
-    setLastIntent('discover')
     setLastDiscoveryQuery(query)
     const candidates = props.communities.filter((community) => !community.joined)
     const directoryResults = discoverOpenCommunities(candidates, query)
     setBusy(true)
-    let networkAnswer = ''
-    let sources: AgentSource[] = []
-    try {
-      const networkResponse = await agentService.ask({
-        task: 'communities', message: query,
-        history: messages.slice(-8).map(({ role, text }) => ({ role, content: text })),
-        communities: props.externalCommunities,
-      })
-      networkAnswer = networkResponse.answer
-      sources = networkResponse.sources
-    } catch (error) {
-      networkAnswer = error instanceof Error ? error.message : '网络搜索暂时不可用。'
-    }
     try {
       const response = await requestCommunityRecommendations({
         interests: [...props.interests, query].filter(Boolean).slice(0, 10),
@@ -101,10 +86,9 @@ export function AgentConversationPage(props: {
         setBusy(false)
         addMessage({
           role: 'assistant',
-          text: `${networkAnswer ? `${networkAnswer}\n\n` : ''}我根据你的地区和兴趣整理了这些 BayLink 可探索社群。加入仍需按社群要求完成邀请或认证。`,
+          text: '我根据你的地区和兴趣整理了这些 BayLink 可探索社群。加入仍需按社群要求完成邀请或认证。',
           communities: aiResults,
           communitySource: 'ai',
-          sources,
         })
         return
       }
@@ -113,12 +97,11 @@ export function AgentConversationPage(props: {
     }
     addMessage({
       role: 'assistant',
-      text: `${networkAnswer ? `${networkAnswer}\n\n` : ''}${directoryResults.length
+      text: directoryResults.length
         ? '以下结果按 BayLink 当前可探索社群目录匹配。'
-        : '我暂时没有在 BayLink 开放目录里找到匹配项。可以换一个兴趣关键词或城市再试。'}`,
+        : '我暂时没有在 BayLink 开放目录里找到匹配项。可以换一个兴趣关键词或城市再试。',
       communities: directoryResults.map((community) => ({ community, reason: '目录匹配 · ' + community.category + ' · ' + community.city })),
       communitySource: 'directory',
-      sources,
     })
     setBusy(false)
   }
@@ -169,19 +152,18 @@ export function AgentConversationPage(props: {
     }
   }
 
-  async function sendToAgent(text: string) {
+  async function sendToAgent(text: string, task?: Task) {
     if (busy || !text.trim()) return
+    if (text.length > AGENT_MESSAGE_LIMIT) {
+      props.onToast(`请将消息缩短至 ${AGENT_MESSAGE_LIMIT} 字以内`)
+      return
+    }
     addMessage({ role: 'user', text })
     setInput('')
-    const inferred = props.task === 'create' && !lastIntent ? 'create'
-      : props.task === 'external-search' || props.task === 'cross-community-summary' ? 'external-search'
-        : props.task === 'event-discovery' ? 'event-discovery'
-          : inferGuideIntent(text)
-    const intent = pendingPlan ? 'plan' : inferred === 'help' && lastIntent ? lastIntent : inferred
+    const intent = task === 'cross-community-summary' ? 'external-search' : task ?? resolveGuideIntent(text, pendingPlan)
     if (intent === 'plan') {
-      setLastIntent('plan')
       let draft = mergePlanDetails(text, pendingPlan ?? {})
-      if (pendingPlan && /按建议|按你说|可以|好|默认|你定/.test(text)) draft = suggestedDefaults(draft)
+      if (pendingPlan && acceptsPlanDefaults(text)) draft = suggestedDefaults(draft)
       const missing = getMissingPlanFields(draft)
       if (missing.length) {
         setPendingPlan(draft)
@@ -197,49 +179,31 @@ export function AgentConversationPage(props: {
       return
     }
     if (intent === 'event-discovery') {
-      setLastIntent('event-discovery')
       const city = ['香港', '深圳', '广州', '澳门'].find((item) => text.includes(item))
       const terms = ['漫展', '摄影', '徒步', '咖啡', '桌游', 'AI', '工作坊', '城市漫步'].filter((term) => text.toLowerCase().includes(term.toLowerCase()))
       const results = props.events.filter((event) => (!city || event.city.includes(city))
         && (!terms.length || terms.some((term) => (event.title + ' ' + event.tag).toLowerCase().includes(term.toLowerCase()))))
-      setBusy(true)
-      try {
-        const response = await agentService.ask({
-          task: 'events', message: text,
-          history: messages.slice(-8).map(({ role, text: content }) => ({ role, content })),
-          communities: props.externalCommunities,
-        })
-        addMessage({ role: 'assistant', text: `${response.answer}${results.length ? '\n\nBayLink 活动目录中也有以下活动。' : ''}`, events: results, action: results.length ? 'events' : undefined, sources: response.sources })
-      } catch (error) {
-        addMessage({ role: 'assistant', text: `${error instanceof Error ? error.message : '网络搜索暂时不可用。'}${results.length ? '\n\n以下仅为 BayLink 当前活动目录结果。' : ''}`, events: results, action: results.length ? 'events' : undefined })
-      } finally {
-        setBusy(false)
-      }
+      addMessage({
+        role: 'assistant',
+        text: results.length ? '以下是 BayLink 活动目录中的匹配结果。' : 'BayLink 活动目录里暂时没有符合条件的活动。',
+        events: results,
+        action: results.length ? 'events' : undefined,
+      })
       return
     }
     if (intent === 'external-search') {
-      setLastIntent('discover')
-      setBusy(true)
-      try {
-        const response = await agentService.ask({
-          task: 'communities', message: text,
-          history: messages.slice(-8).map(({ role, text: content }) => ({ role, content })),
-          communities: props.externalCommunities,
-        })
-        addMessage({ role: 'assistant', text: response.answer, sources: response.sources })
-      } catch (error) {
-        addMessage({ role: 'assistant', text: error instanceof Error ? error.message : '网络搜索暂时不可用。' })
-      } finally {
-        setBusy(false)
-      }
+      addMessage({
+        role: 'assistant',
+        text: '以下是外部社群信息整理演示。实时联网搜索暂未开放。',
+        demoContent: externalDemoContent,
+      })
       return
     }
     if (intent === 'create') {
-      setLastIntent('create')
       addMessage({ role: 'assistant', text: '我可以带你进入社群创建流程。确认后你仍可检查资料，并完成现有的线下认证步骤。', action: 'create' })
       return
     }
-    if (/还有|其他|再推荐|更多/.test(text) && lastIntent === 'discover' && lastDiscoveryQuery) {
+    if (/^(还有吗|再推荐一些|更多社群)[？?。！!]*$/.test(text) && lastDiscoveryQuery) {
       await discover(lastDiscoveryQuery)
       return
     }
@@ -249,7 +213,7 @@ export function AgentConversationPage(props: {
         task: 'chat', message: text,
         history: messages.slice(-8).map(({ role, text: content }) => ({ role, content })),
       })
-      addMessage({ role: 'assistant', text: response.answer, sources: response.sources })
+      addMessage({ role: 'assistant', text: response.answer })
     } catch (error) {
       addMessage({ role: 'assistant', text: error instanceof Error ? error.message : 'Agent 暂时不可用，请稍后重试。' })
     } finally {
@@ -260,7 +224,6 @@ export function AgentConversationPage(props: {
   function clearConversation() {
     setMessages([{ id: Date.now(), role: 'assistant', text: '对话已清空。你可以继续问我社群推荐或活动建议。' }])
     setPendingPlan(null)
-    setLastIntent(null)
     setLastDiscoveryQuery('')
   }
 
@@ -268,7 +231,7 @@ export function AgentConversationPage(props: {
     <header className="bay-agent-header">
       <button className="agent-back-button" onClick={props.onBack}><ArrowLeft size={16} />返回</button>
       <div className="bay-agent-brand"><span className="agent-orb agent-orb-small" /><span><b>BayLink AI</b><small>Your AI Guide to Meaningful Connections.</small></span></div>
-      <button className="agent-clear" onClick={clearConversation}>清空对话</button>
+      <button className="agent-clear" onClick={clearConversation} disabled={busy}>清空对话</button>
     </header>
     <div className="guide-agent-scroll" ref={scrollRef}>
       <div className="agent-context-strip"><ShieldCheck size={14} /><span>推荐仅使用当前可探索社群目录和你有权访问的资料</span></div>
@@ -278,11 +241,16 @@ export function AgentConversationPage(props: {
         { label: '策划活动', prompt: '我想策划一个活动，请给我建议', icon: CalendarDays },
         { label: '创建社群', prompt: '我想创建一个社群', icon: Plus },
       ].map(({ label, prompt, icon: Icon }) => <button key={label} onClick={() => void sendToAgent(prompt)}><Icon size={16} />{label}</button>)}</div>
-      <div className="agent-conversation">
+      <div className="agent-conversation" aria-live="polite">
         {messages.map((message) => <article className={'agent-message ' + message.role} key={message.id}>
           <div className="message-label">{message.role === 'assistant' ? 'BayLink AI' : '你'}</div>
           <p>{message.text}</p>
-          {message.sources?.length ? <div className="agent-source-links"><span>公开来源</span>{message.sources.map((source) => <a href={source.url} target="_blank" rel="noreferrer" key={source.url}><b>{source.title}</b><small>{source.community ? `${source.community} · ` : ''}{source.platform}{source.publishedAt ? ` · ${source.publishedAt}` : ''}</small><ArrowUpRight size={14} /></a>)}</div> : null}
+          {message.demoContent?.map((item) => (
+            <div className="agent-source-note" key={item.id}>
+              <b>{platformLabel(item.platform)} · {item.communityName} · 演示</b>
+              <p>{item.content}</p>
+            </div>
+          ))}
           {message.retryPlan && <button className="text-action" onClick={() => void planActivity(message.retryPlan!)}>重试 <ArrowUpRight size={14} /></button>}
           {message.communities?.length ? <div className="agent-result-list">
             <span className="agent-source-note">{message.communitySource === 'ai' ? 'AI 推荐 · BayLink 社群目录' : 'BayLink 社群目录匹配'}</span>
@@ -298,11 +266,11 @@ export function AgentConversationPage(props: {
           {message.action === 'create' && <button className="button button-outline button-small" onClick={() => props.onOpenCreate()}><Plus size={14} />进入创建流程</button>}
           {message.role === 'assistant' && <button className="agent-copy" aria-label="复制回答" onClick={() => { void navigator.clipboard.writeText(message.text).then(() => props.onToast('回答已复制')).catch(() => props.onToast('复制失败，请手动选择文本')) }}><Copy size={13} />复制</button>}
         </article>)}
-        {busy && <div className="agent-thinking"><span className="agent-orb agent-orb-tiny" /><span>正在整理建议…</span></div>}
+        {busy && <div className="agent-thinking"><span className="agent-orb agent-orb-tiny" /><span>正在回复…</span></div>}
       </div>
     </div>
     <form className="agent-compose-dock guide-agent-compose" onSubmit={(event) => { event.preventDefault(); void sendToAgent(input.trim()) }}>
-      <textarea value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendToAgent(input.trim()) } }} placeholder={pendingPlan ? '补充活动主题、城市、人数或预算…' : '告诉我你想做什么…'} rows={1} disabled={busy} aria-label="和 BayLink AI 对话" />
+      <textarea value={input} onChange={(event) => setInput(event.target.value)} maxLength={AGENT_MESSAGE_LIMIT} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void sendToAgent(input.trim()) } }} placeholder={pendingPlan ? '补充活动主题、城市、人数或预算…' : '告诉我你想做什么…'} rows={1} disabled={busy} aria-label="和 BayLink AI 对话" />
       <button type="submit" disabled={busy || !input.trim()} aria-label="发送消息"><Send size={17} /></button>
     </form>
   </div>

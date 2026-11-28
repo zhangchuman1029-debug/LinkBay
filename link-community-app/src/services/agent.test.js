@@ -69,3 +69,24 @@ test('event plan request sends confirmed date and venue to the AI service', asyn
     input: { eventType: '漫展', participants: 12, budget: 3000, city: '香港', date: '下周六', location: '铜锣湾' },
   })
 })
+
+test('a long Agent answer can be followed up without exceeding the history limit', async () => {
+  const { agentService } = await import('./agent.ts')
+  const { executeAgentRequest } = await import('../../server/agent-core.js')
+  const result = await agentService.ask({
+    task: 'chat', message: '请继续', history: [{ role: 'assistant', content: '这是上一轮回答。'.repeat(150) }],
+  }, async (_url, options) => {
+    const payload = await executeAgentRequest(JSON.parse(options.body), {
+      apiKey: 'test-key',
+      fetchImpl: async () => Response.json({ choices: [{ message: { content: '可以继续。' } }] }),
+    })
+    return Response.json(payload)
+  })
+  assert.equal(result.answer, '可以继续。')
+})
+
+test('a non-JSON gateway error gives a readable chat error', async () => {
+  const { agentService } = await import('./agent.ts')
+  await assert.rejects(agentService.ask({ task: 'chat', message: '你好', history: [] },
+    async () => new Response('<html>Gateway timeout</html>', { status: 504 })), /对话响应超时/)
+})

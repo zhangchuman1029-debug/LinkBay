@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, CalendarDays, Compass, MessageCircle, Play, Send, ShieldCheck, Sparkles, UsersRound } from 'lucide-react'
+import { AGENT_MESSAGE_LIMIT, agentService } from '../services/agent.js'
 import { authenticateDemo } from '../services/demoAuth.js'
 import type { DemoAuthInput, DemoSession } from '../services/demoAuth.js'
 import { communities, events } from '../data/mock'
@@ -9,14 +10,6 @@ const featureCards = [
   { icon: MessageCircle, title: '浏览动态', detail: '查看已加入社群的近期分享，并按来源筛选动态。' },
   { icon: CalendarDays, title: '参加活动', detail: '发现线下活动，让线上兴趣回到真实相遇。' },
   { icon: Sparkles, title: 'BayLink AI', detail: '获取活动灵感、社群推荐和外部内容演示。' },
-]
-
-const publicAnswers = [
-  { match: /社群|community|communities/i, answer: 'Communities 页面可以查看 My Communities、发现 BayLink 社群，并管理已保存的外部社群链接。外部链接保存在当前浏览器，平台消息需要官方授权才能读取。' },
-  { match: /动态|feed|消息/i, answer: 'Feed 汇集 BayLink 社群动态，也提供 External Communities 来源筛选。当前外部内容只展示清楚标注的 Demo 样例。' },
-  { match: /活动|event/i, answer: `Events 页面展示社区活动。当前目录里有 ${events.length} 场活动示例，登录后可以查看活动详情。` },
-  { match: /ai|助手|agent/i, answer: 'BayLink AI 可以帮助整理活动方案、推荐社群，并演示外部搜索、跨社群摘要和活动发现。外部内容会显示 Demo 标记与来源。' },
-  { match: /注册|登录|账号|账户|密码/i, answer: '当前登录与注册为演示流程。演示表单只在本机保存邮箱会话标记，不保存密码，也不会创建真实账户。' },
 ]
 
 export function PublicWelcomePage({ onOpenAuth, onStartGuestDemo }: { onOpenAuth: () => void; onStartGuestDemo: () => void }) {
@@ -35,21 +28,60 @@ export function PublicWelcomePage({ onOpenAuth, onStartGuestDemo }: { onOpenAuth
 
 function PublicAgentChat() {
   const [input, setInput] = useState('')
-  const [messages, setMessages] = useState<Array<{ id: number; role: 'user' | 'agent'; text: string }>>([
-    { id: 1, role: 'agent', text: '你好，我是 BayLink AI。你可以问我平台有哪些功能、外部社群如何接入，或登录前可以体验什么。' },
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([
+    { role: 'assistant', content: '你好，我是 BayLink AI。你可以问我平台有哪些功能、外部社群如何接入，或登录前可以体验什么。' },
   ])
 
-  function sendMessage(event: React.FormEvent) {
+  async function sendMessage(event: React.FormEvent) {
     event.preventDefault()
     const text = input.trim()
-    if (!text) return
-    const answer = publicAnswers.find((entry) => entry.match.test(text))?.answer
-      ?? 'BayLink 把社群、动态和线下活动放在一起，帮助你延续真实相遇。登录后可以进入五个主要页面体验。想了解具体功能，可以问我社群、动态、活动、AI 或演示登录。'
-    setMessages((current) => [...current, { id: Date.now(), role: 'user', text }, { id: Date.now() + 1, role: 'agent', text: answer }])
+    if (!text || busy) return
+    setBusy(true)
+    setError('')
     setInput('')
+    setMessages([...messages, { role: 'user', content: text }])
+    try {
+      const { answer } = await agentService.ask({ task: 'chat', message: text, history: messages })
+      setMessages((current) => [...current, { role: 'assistant', content: answer }])
+    } catch (requestError) {
+      setMessages(messages)
+      setInput(text)
+      setError(requestError instanceof Error ? requestError.message : 'Agent 暂时无法回复，请稍后重试。')
+    } finally {
+      setBusy(false)
+    }
   }
 
-  return <section id="public-agent" className="public-agent-section" aria-labelledby="public-agent-title"><div className="public-agent-intro"><span className="public-agent-mark"><Sparkles size={20} /></span><div><span className="eyebrow">访客问答 · 演示</span><h2 id="public-agent-title">想先了解什么？</h2><p>可以询问平台功能。访客问答使用内置说明。</p></div></div><div className="public-agent-chat"><div className="public-agent-messages" aria-live="polite">{messages.map((message) => <div className={`public-agent-message ${message.role}`} key={message.id}><span>{message.role === 'agent' ? 'BayLink AI' : '你'}</span><p>{message.text}</p></div>)}</div><form className="public-agent-composer" onSubmit={sendMessage}><input value={input} onChange={(event) => setInput(event.target.value)} placeholder="问问 BayLink 的社群、动态、活动或 AI 功能" aria-label="和 BayLink AI 聊天" /><button className="button button-dark" type="submit" disabled={!input.trim()} aria-label="发送消息"><Send size={16} /></button></form><div className="public-agent-hint"><span>示例问题</span>{['外部社群怎么接入？', 'Feed 能看什么？', 'AI 助手有哪些功能？'].map((question) => <button key={question} onClick={() => { setInput(question) }}>{question}</button>)}</div></div></section>
+  return <section id="public-agent" className="public-agent-section" aria-labelledby="public-agent-title">
+    <div className="public-agent-intro">
+      <span className="public-agent-mark"><Sparkles size={20} /></span>
+      <div><h2 id="public-agent-title">想先了解什么？</h2><p>无需登录，直接和 BayLink AI 对话。</p></div>
+    </div>
+    <div className="public-agent-chat">
+      <div className="public-agent-messages" aria-live="polite">
+        {messages.map(({ role, content }, index) => (
+          <div className={`public-agent-message ${role === 'assistant' ? 'agent' : 'user'}`} key={index}>
+            <span>{role === 'assistant' ? 'BayLink AI' : '你'}</span><p>{content}</p>
+          </div>
+        ))}
+        {busy && <p role="status">正在回复…</p>}
+      </div>
+      {error && <p className="demo-auth-error" role="alert">{error}</p>}
+      <form className="public-agent-composer" onSubmit={sendMessage}>
+        <input value={input} onChange={(event) => setInput(event.target.value)} maxLength={AGENT_MESSAGE_LIMIT} disabled={busy}
+          placeholder="问问 BayLink 的社群、动态、活动或 AI 功能" aria-label="和 BayLink AI 聊天" />
+        <button className="button button-dark" type="submit" disabled={busy || !input.trim()} aria-label="发送消息"><Send size={16} /></button>
+      </form>
+      <div className="public-agent-hint">
+        <span>示例问题</span>
+        {['外部社群怎么接入？', 'Feed 能看什么？', 'AI 助手有哪些功能？'].map((question) => (
+          <button key={question} disabled={busy} onClick={() => setInput(question)}>{question}</button>
+        ))}
+      </div>
+    </div>
+  </section>
 }
 
 export function DemoAuthPage({ mode, onModeChange, onBack, onSuccess, onStartGuestDemo }: {

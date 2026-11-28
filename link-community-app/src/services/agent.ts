@@ -4,6 +4,7 @@ import type { ExternalCommunity } from './externalCommunities'
 
 export const cities = ['深圳', '香港', '广州', '澳门'] as const
 export const categories = ['兴趣活动', '校园社团', '寝室生活', '朋友小组', '行业交流'] as const
+export const AGENT_MESSAGE_LIMIT = 600
 export type Task = 'discover' | 'plan' | 'create' | 'external-search' | 'cross-community-summary' | 'event-discovery'
 export type CommunityDraft = { name: string; description: string; category: string; city: string; interests: string }
 export type PlanInput = ActivityPlanInput & { communityId?: string; date: string; location: string }
@@ -80,7 +81,7 @@ export const agentService = {
         body: JSON.stringify({
           task: input.task,
           message: input.message,
-          history: input.history.slice(-8),
+          history: input.history.slice(-8).map(({ role, content }) => ({ role, content: content.slice(0, AGENT_MESSAGE_LIMIT) })),
           communities: (input.communities ?? []).filter((community) => community.platform !== 'other').slice(0, 8).map(({ platform, name, externalUrl }) => ({ platform, name, url: externalUrl })),
         }),
         signal,
@@ -89,9 +90,14 @@ export const agentService = {
       if (error instanceof DOMException && error.name === 'AbortError') throw error
       throw new Error('网络暂时无法连接，请检查连接后重试。')
     }
-    const payload = await response.json()
-    if (!response.ok) throw new Error(typeof payload?.error === 'string' ? payload.error : 'Agent 服务暂时不可用，请稍后重试。')
-    if (typeof payload?.answer !== 'string' || !Array.isArray(payload.sources)) throw new Error('Agent 返回了无法识别的结果，请重试。')
+    const payload = await response.json().catch(() => null)
+    if (!response.ok) {
+      const fallback = response.status === 504 ? '对话响应超时，请稍后重试。' : 'Agent 服务暂时不可用，请稍后重试。'
+      throw new Error(typeof payload?.error === 'string' ? payload.error : fallback)
+    }
+    if (payload?.task !== input.task || typeof payload.answer !== 'string' || !payload.answer.trim() || !Array.isArray(payload.sources)) {
+      throw new Error('Agent 返回了无法识别的结果，请重试。')
+    }
     return { answer: payload.answer, sources: payload.sources }
   },
 

@@ -2,6 +2,7 @@ import type { Community } from '../data/mock'
 import type { ActivityPlanInput, ActivityPlanResult } from './ai'
 
 export declare const cities: readonly ['深圳', '香港', '广州', '澳门']
+export declare const AGENT_MESSAGE_LIMIT = 600
 export declare const categories: readonly ['兴趣活动', '校园社团', '寝室生活', '朋友小组', '行业交流']
 export type Task = 'discover' | 'plan' | 'create' | 'external-search' | 'cross-community-summary' | 'event-discovery'
 export type CommunityDraft = { name: string; description: string; category: string; city: string; interests: string }
