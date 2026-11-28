@@ -1,4 +1,4 @@
-import { AiRequestError, DEFAULT_AIPING_MODEL, executeAiTask } from './ai-core.js'
+import { AiRequestError, DEFAULT_AIPING_MODEL, executeAiTask } from '../server/ai-core.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {

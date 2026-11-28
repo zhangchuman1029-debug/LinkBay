@@ -20,7 +20,7 @@ export default defineConfig({
     },
     fs: {
       allow: [process.cwd()],
-      deny: ['**/.env', '**/.env.*', '**/*.{crt,pem}', '**/.git/**', '**/.data/**', '**/demo/**', '**/api/**'],
+      deny: ['**/.env', '**/.env.*', '**/*.{crt,pem}', '**/.git/**', '**/.data/**', '**/demo/**', '**/api/**', '**/server/**'],
     },
   },
   plugins: [

@@ -1,7 +1,7 @@
-import { AiRequestError, DEFAULT_AIPING_MODEL } from './ai-core.js'
-import { executeAgentRequest } from './agent-core.js'
-import { allowDiscoveryRequest } from './discovery-rate-limit.js'
-import { createPublicSearch } from './public-search.js'
+import { AiRequestError, DEFAULT_AIPING_MODEL } from '../server/ai-core.js'
+import { executeAgentRequest } from '../server/agent-core.js'
+import { allowDiscoveryRequest } from '../server/discovery-rate-limit.js'
+import { createPublicSearch } from '../server/public-search.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: '只支持 POST 请求。' })

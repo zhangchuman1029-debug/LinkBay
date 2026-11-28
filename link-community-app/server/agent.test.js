@@ -11,7 +11,7 @@ function responseRecorder() {
 }
 
 test('agent endpoint exposes only public error messages when search is not configured', async () => {
-  const handler = (await import('./agent.js')).default
+  const handler = (await import('../api/agent.js')).default
   const output = responseRecorder()
   const previous = process.env.SEARXCRAWL_MCP_URL
   delete process.env.SEARXCRAWL_MCP_URL
@@ -25,7 +25,7 @@ test('agent endpoint exposes only public error messages when search is not confi
 })
 
 test('agent endpoint rejects unsupported methods', async () => {
-  const handler = (await import('./agent.js')).default
+  const handler = (await import('../api/agent.js')).default
   const output = responseRecorder()
   await handler({ method: 'GET' }, output)
   assert.equal(output.statusCode, 405)

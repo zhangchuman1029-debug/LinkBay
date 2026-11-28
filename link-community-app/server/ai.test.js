@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 async function loadHandler() {
-  return (await import('./ai.js')).default
+  return (await import('../api/ai.js')).default
 }
 
 function createResponseRecorder() {

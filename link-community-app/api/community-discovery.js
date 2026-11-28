@@ -1,9 +1,9 @@
-import { DiscoveryRequestError, discoverCommunities } from './community-discovery-core.js'
-import { createSearxncrawlMcp } from './searxncrawl-mcp.js'
-import { createPublicSearch } from './public-search.js'
-import { createPublicCrawler } from './public-crawler.js'
-import { AiRequestError, DEFAULT_AIPING_MODEL, executeAiTask } from './ai-core.js'
-import { allowDiscoveryRequest } from './discovery-rate-limit.js'
+import { DiscoveryRequestError, discoverCommunities } from '../server/community-discovery-core.js'
+import { createSearxncrawlMcp } from '../server/searxncrawl-mcp.js'
+import { createPublicSearch } from '../server/public-search.js'
+import { createPublicCrawler } from '../server/public-crawler.js'
+import { AiRequestError, DEFAULT_AIPING_MODEL, executeAiTask } from '../server/ai-core.js'
+import { allowDiscoveryRequest } from '../server/discovery-rate-limit.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: '只支持 POST 请求。' })

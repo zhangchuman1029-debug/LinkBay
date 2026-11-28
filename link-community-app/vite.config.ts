@@ -1,12 +1,12 @@
 import { defineConfig, loadEnv } from 'vite'
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
-import { AiRequestError, DEFAULT_AIPING_MODEL, executeAiTask } from './api/ai-core.js'
-import { executeAgentRequest } from './api/agent-core.js'
-import { allowDiscoveryRequest } from './api/discovery-rate-limit.js'
-import { createPublicSearch } from './api/public-search.js'
-import { createPublicCrawler } from './api/public-crawler.js'
-import { createSearxncrawlMcp } from './api/searxncrawl-mcp.js'
+import { AiRequestError, DEFAULT_AIPING_MODEL, executeAiTask } from './server/ai-core.js'
+import { executeAgentRequest } from './server/agent-core.js'
+import { allowDiscoveryRequest } from './server/discovery-rate-limit.js'
+import { createPublicSearch } from './server/public-search.js'
+import { createPublicCrawler } from './server/public-crawler.js'
+import { createSearxncrawlMcp } from './server/searxncrawl-mcp.js'
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -127,9 +127,9 @@ export default defineConfig(({ mode }) => {
                 if (bytes <= 16 * 1024) chunks.push(chunk)
               }
               if (bytes > 16 * 1024) return reply(413, { error: '请求内容过长。' })
-              const { DiscoveryRequestError, discoverCommunities } = await import('./api/community-discovery-core.js')
-              const { DEFAULT_AIPING_MODEL, executeAiTask } = await import('./api/ai-core.js')
-              const { allowDiscoveryRequest } = await import('./api/discovery-rate-limit.js')
+              const { DiscoveryRequestError, discoverCommunities } = await import('./server/community-discovery-core.js')
+              const { DEFAULT_AIPING_MODEL, executeAiTask } = await import('./server/ai-core.js')
+              const { allowDiscoveryRequest } = await import('./server/discovery-rate-limit.js')
               if (!allowDiscoveryRequest(req.socket.remoteAddress ?? 'local-client')) return reply(429, { error: '搜索请求较多，请稍后再试。' })
               const mcp = env.SEARXCRAWL_MCP_URL
                 ? createSearxncrawlMcp({

@@ -9,7 +9,7 @@
     "test:demo": "node --test demo/*.test.mjs demo/store.test.js src/services/demoQr.test.js",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test:api": "node --test api/*.test.js src/services/*.test.js"
+    "test:api": "node --test server/*.test.js src/services/*.test.js"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
