@@ -45,6 +45,29 @@ test('creates a link-saved record without claiming authorization or sync', () =>
   assert.equal(record.isDemo, false)
 })
 
+test('persists extracted public discovery metadata with the saved source link', () => {
+  const storage = new MemoryStorage()
+  const record = createExternalCommunity({
+    id: 'ext-discovered',
+    ownerId: 'user-1',
+    url: 'https://example.org/community',
+    name: 'Hong Kong AI',
+    description: 'A public AI community.',
+    discovery: {
+      location: 'Hong Kong', interests: ['AI'], languages: ['English'],
+      accessibility: 'public_content_accessible', summary: 'A summary from the source.',
+      publicEvents: ['Monthly meetup'], discoveredAt: '2026-11-28T12:00:00.000Z',
+    },
+  })
+  saveExternalCommunity(storage, record)
+
+  assert.deepEqual(readExternalCommunities(storage, 'user-1')[0].discovery, {
+    location: 'Hong Kong', interests: ['AI'], languages: ['English'],
+    accessibility: 'public_content_accessible', summary: 'A summary from the source.',
+    publicEvents: ['Monthly meetup'], discoveredAt: '2026-11-28T12:00:00.000Z',
+  })
+})
+
 test('persists records, scopes reads by owner, and removes only the requested owner record and its cache', () => {
   const storage = new MemoryStorage()
   const first = createExternalCommunity({ id: 'ext-1', ownerId: 'user-1', url: 'https://t.me/one' }, '2026-11-28T00:00:00Z')

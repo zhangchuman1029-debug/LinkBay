@@ -1,0 +1,23 @@
+.local-demo-shell { min-height: 100vh; padding: 24px; color: #415650; background: radial-gradient(circle at 15% 0%, #edf4ed, transparent 38%), #f6f8f5; }
+.local-demo-header,.local-demo-brand,.local-demo-user,.local-demo-actions { display: flex; align-items: center; gap: 12px; }
+.local-demo-header { max-width: 1040px; margin: 0 auto 22px; justify-content: space-between; }
+.local-demo-brand { font-weight: 700; }.local-demo-brand small { color: #8d9b94; font-weight: 450; }
+.local-demo-user { color: #71837a; font-size: 13px; }.local-demo-user button,.local-demo-close { border: 0; color: #71837a; background: transparent; cursor: pointer; }
+.local-demo-layout { max-width: 1040px; margin: auto; display: grid; grid-template-columns: minmax(0,1.5fr) minmax(260px,.8fr); gap: 16px; }
+.local-demo-card,.local-demo-dialog { padding: 24px; border: 1px solid rgba(255,255,255,.95); border-radius: 18px; background: rgba(255,255,255,.82); box-shadow: 0 15px 45px rgba(44,65,54,.08); }
+.local-demo-card h1 { margin: 8px 0; color: #334d46; font-size: 26px; }.local-demo-card h2,.local-demo-dialog h2 { margin: 20px 0 10px; color: #405a51; font-size: 17px; }
+.local-demo-card p,.local-demo-dialog p { color: #809088; font-size: 13px; line-height: 1.7; }
+.local-demo-login { width: min(100%,500px); margin: 7vh auto; }.local-demo-form,.local-demo-create { display: grid; gap: 12px; margin-top: 18px; }
+.local-demo-form label,.local-demo-create label { display: grid; gap: 6px; color: #687a72; font-size: 12px; }
+.local-demo-form input,.local-demo-create input { min-height: 40px; padding: 0 11px; border: 1px solid #e2e9e2; border-radius: 9px; background: #fbfcfa; font: inherit; }
+.local-demo-accounts { display: grid; gap: 7px; margin-top: 18px; }.local-demo-accounts button { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #e7ece7; border-radius: 9px; color: #577068; background: white; text-align: left; cursor: pointer; }.local-demo-accounts small,.local-demo-community small { color: #96a199; font-size: 11px; }
+.local-demo-disclaimer { display: flex; gap: 6px; align-items: center; margin-top: 13px; color: #88978f; }
+.local-demo-error { color: #ab5f56 !important; }.local-demo-community { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 1px solid #edf0ec; }.local-demo-community > div:first-child { display: grid; gap: 5px; }
+.local-demo-help ol { display: grid; gap: 12px; padding-left: 20px; color: #708178; font-size: 13px; line-height: 1.65; }
+.local-demo-request { padding: 9px 11px; border-radius: 8px; background: #f3f6f2; }
+.local-demo-overlay { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; padding: 18px; background: rgba(28,44,38,.42); }
+.local-demo-dialog { position: relative; width: min(100%,420px); text-align: center; }.local-demo-close { position: absolute; top: 14px; right: 14px; }.local-demo-dialog .qr-paper { display: grid; place-items: center; width: fit-content; margin: 18px auto; padding: 12px; border: 1px solid #edf0ed; border-radius: 12px; background: white; }
+.local-demo-scanner video { display: block; width: 100%; min-height: 220px; max-height: 58vh; margin: 16px 0; border-radius: 12px; background: #18221f; object-fit: cover; }.local-demo-scanner .button { margin: 5px; }
+.local-demo-paste { display: flex; gap: 8px; margin-top: 12px; }.local-demo-paste input { min-width: 0; flex: 1; padding: 0 10px; border: 1px solid #e2e9e2; border-radius: 8px; font: inherit; }
+.local-demo-notice,.local-demo-error-banner { position: fixed; z-index: 110; left: 50%; bottom: 20px; display: flex; align-items: center; gap: 12px; transform: translateX(-50%); max-width: min(94vw,600px); padding: 12px 16px; border-radius: 11px; color: #eff6f0; background: #35564a; box-shadow: 0 8px 30px #203c302e; font-size: 13px; }.local-demo-error-banner { background: #854e48; }.local-demo-notice button,.local-demo-error-banner button { border: 0; color: inherit; background: transparent; cursor: pointer; }
+@media (max-width: 700px) { .local-demo-shell { padding: 14px; }.local-demo-layout { grid-template-columns: 1fr; }.local-demo-card { padding: 18px; }.local-demo-user { font-size: 10px; gap: 6px; }.local-demo-header { margin-bottom: 14px; } }

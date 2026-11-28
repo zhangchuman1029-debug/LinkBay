@@ -1,0 +1,82 @@
+import { useState } from 'react'
+import { ArrowRight, CalendarDays, Compass, MessageCircle, Send, ShieldCheck, Sparkles, UsersRound } from 'lucide-react'
+import { authenticateDemo } from '../services/demoAuth.js'
+import type { DemoAuthInput, DemoSession } from '../services/demoAuth.js'
+import { communities, events } from '../data/mock'
+
+const featureCards = [
+  { icon: Compass, title: '发现社群', detail: '按兴趣认识 BayLink 社群，也可保存外部社群链接。' },
+  { icon: MessageCircle, title: '浏览动态', detail: '查看已加入社群的近期分享，并按来源筛选动态。' },
+  { icon: CalendarDays, title: '参加活动', detail: '发现线下活动，让线上兴趣回到真实相遇。' },
+  { icon: Sparkles, title: 'BayLink AI', detail: '获取活动灵感、社群推荐和外部内容演示。' },
+]
+
+const publicAnswers = [
+  { match: /社群|community|communities/i, answer: 'Communities 页面可以查看 My Communities、发现 BayLink 社群，并管理已保存的外部社群链接。外部链接保存在当前浏览器，平台消息需要官方授权才能读取。' },
+  { match: /动态|feed|消息/i, answer: 'Feed 汇集 BayLink 社群动态，也提供 External Communities 来源筛选。当前外部内容只展示清楚标注的 Demo 样例。' },
+  { match: /活动|event/i, answer: `Events 页面展示社区活动。当前目录里有 ${events.length} 场活动示例，登录后可以查看活动详情。` },
+  { match: /ai|助手|agent/i, answer: 'BayLink AI 可以帮助整理活动方案、推荐社群，并演示外部搜索、跨社群摘要和活动发现。外部内容会显示 Demo 标记与来源。' },
+  { match: /注册|登录|账号|账户|密码/i, answer: '当前登录与注册为演示流程。演示表单只在本机保存邮箱会话标记，不保存密码，也不会创建真实账户。' },
+]
+
+export function PublicWelcomePage({ onOpenAuth }: { onOpenAuth: () => void }) {
+  return <div className="public-welcome">
+    <section className="public-hero">
+      <div className="public-hero-copy"><span className="eyebrow"><i className="eyebrow-dot" /> CONNECT BEYOND BOUNDARIES</span><h1>兴趣让我们相遇，<br />共同经历让我们连接。</h1><p>发现同频社群、了解城市活动，让每一次线下相遇都能继续发生。</p><div className="public-hero-actions"><button className="button button-dark" onClick={onOpenAuth}>进入 BayLink <ArrowRight size={16} /></button><a className="button button-outline" href="#public-agent">和 BayLink AI 聊聊 <Sparkles size={15} /></a></div></div>
+      <div className="public-hero-art" aria-hidden="true"><div className="public-orbit orbit-one" /><div className="public-orbit orbit-two" /><div className="public-glass-card"><span className="public-glass-icon"><UsersRound size={21} /></span><b>湾区街头影像志</b><small>摄影 · 城市文化</small><div className="public-avatar-row"><i /><i /><i /><span>一起发现城市</span></div></div><span className="public-orb"><Sparkles size={21} /></span></div>
+    </section>
+
+    <section className="public-features" aria-labelledby="public-features-title"><div className="public-section-heading"><span className="eyebrow">WHAT YOU CAN DO</span><h2 id="public-features-title">一个空间，连接社群、动态与线下活动。</h2></div><div className="public-feature-grid">{featureCards.map(({ icon: Icon, title, detail }) => <article className="public-feature-card" key={title}><span><Icon size={18} /></span><h3>{title}</h3><p>{detail}</p></article>)}</div><div className="public-feature-note"><span><b>{communities.length}</b> 个社群示例</span><i /><span><b>{events.length}</b> 场活动示例</span><i /><span>5 个核心入口</span></div></section>
+
+    <PublicAgentChat />
+    <section className="public-bottom-cta"><div><span className="eyebrow">YOUR BAY AREA, YOUR PEOPLE</span><h2>准备好开始连接了吗？</h2><p>进入演示空间，探索 BayLink 的社群体验。</p></div><button className="button button-dark" onClick={onOpenAuth}>登录 / 注册 <ArrowRight size={16} /></button></section>
+  </div>
+}
+
+function PublicAgentChat() {
+  const [input, setInput] = useState('')
+  const [messages, setMessages] = useState<Array<{ id: number; role: 'user' | 'agent'; text: string }>>([
+    { id: 1, role: 'agent', text: '你好，我是 BayLink AI。你可以问我平台有哪些功能、外部社群如何接入，或登录前可以体验什么。' },
+  ])
+
+  function sendMessage(event: React.FormEvent) {
+    event.preventDefault()
+    const text = input.trim()
+    if (!text) return
+    const answer = publicAnswers.find((entry) => entry.match.test(text))?.answer
+      ?? 'BayLink 把社群、动态和线下活动放在一起，帮助你延续真实相遇。登录后可以进入五个主要页面体验。想了解具体功能，可以问我社群、动态、活动、AI 或演示登录。'
+    setMessages((current) => [...current, { id: Date.now(), role: 'user', text }, { id: Date.now() + 1, role: 'agent', text: answer }])
+    setInput('')
+  }
+
+  return <section id="public-agent" className="public-agent-section" aria-labelledby="public-agent-title"><div className="public-agent-intro"><span className="public-agent-mark"><Sparkles size={20} /></span><div><span className="eyebrow">访客问答 · 演示</span><h2 id="public-agent-title">想先了解什么？</h2><p>可以询问平台功能。访客问答使用内置说明。</p></div></div><div className="public-agent-chat"><div className="public-agent-messages" aria-live="polite">{messages.map((message) => <div className={`public-agent-message ${message.role}`} key={message.id}><span>{message.role === 'agent' ? 'BayLink AI' : '你'}</span><p>{message.text}</p></div>)}</div><form className="public-agent-composer" onSubmit={sendMessage}><input value={input} onChange={(event) => setInput(event.target.value)} placeholder="问问 BayLink 的社群、动态、活动或 AI 功能" aria-label="和 BayLink AI 聊天" /><button className="button button-dark" type="submit" disabled={!input.trim()} aria-label="发送消息"><Send size={16} /></button></form><div className="public-agent-hint"><span>示例问题</span>{['外部社群怎么接入？', 'Feed 能看什么？', 'AI 助手有哪些功能？'].map((question) => <button key={question} onClick={() => { setInput(question) }}>{question}</button>)}</div></div></section>
+}
+
+export function DemoAuthPage({ mode, onModeChange, onBack, onSuccess }: {
+  mode: DemoAuthInput['mode']
+  onModeChange: (mode: DemoAuthInput['mode']) => void
+  onBack: () => void
+  onSuccess: (session: DemoSession) => void
+}) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [error, setError] = useState('')
+
+  function submit(event: React.FormEvent) {
+    event.preventDefault()
+    setError('')
+    try {
+      const result = authenticateDemo({ mode, email, password, confirmPassword }, window.localStorage)
+      if (!result.ok) {
+        setError(result.error)
+        return
+      }
+      onSuccess(result.session)
+    } catch {
+      setError('浏览器暂时无法保存演示会话，请检查本地存储设置。')
+    }
+  }
+
+  return <div className="demo-auth-page"><button className="auth-back-link" onClick={onBack}><ArrowRight size={15} />返回公开介绍</button><div className="demo-auth-layout"><section className="demo-auth-story"><span className="eyebrow">A PLACE TO KEEP CONNECTING</span><h1>从一场真实相遇，<br />开始更多可能。</h1><p>加入 BayLink，了解身边的社群，看看大家正在分享什么。</p><div className="auth-story-stat"><span><b>{communities.length}</b> 个社群示例</span><span><b>{events.length}</b> 场活动示例</span></div></section><section className="demo-auth-card"><div className="auth-card-heading"><span className="eyebrow">BAYLINK ACCOUNT</span><h2>{mode === 'login' ? '欢迎回来' : '演示注册'}</h2><p>{mode === 'login' ? '输入示例邮箱和演示密码，进入 BayLink。' : '使用示例邮箱开始体验 BayLink。'}</p></div><div className="auth-mode-tabs" role="tablist" aria-label="登录或注册"><button role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'active' : ''} onClick={() => onModeChange('login')}>登录</button><button role="tab" aria-selected={mode === 'register'} className={mode === 'register' ? 'active' : ''} onClick={() => onModeChange('register')}>注册</button></div><form className="demo-auth-form" onSubmit={submit}><label>邮箱地址<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></label><label>密码<input type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder={mode === 'login' ? '输入任意演示密码' : '至少 8 个字符'} required minLength={mode === 'register' ? 8 : 1} /></label>{mode === 'register' && <label>确认密码<input type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="再次输入密码" required minLength={8} /></label>}{error && <p className="demo-auth-error" role="alert">{error}</p>}<button className="button button-dark auth-submit" type="submit">{mode === 'login' ? '进入演示空间' : '演示注册'} <ArrowRight size={15} /></button></form><div className="demo-auth-disclosure"><ShieldCheck size={15} /><p><b>这是演示登录/注册</b><br />请勿输入真实密码。BayLink 不会创建真实账户或保存演示密码。</p></div></section></div></div>
+}

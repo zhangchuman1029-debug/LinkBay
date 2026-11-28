@@ -1,0 +1,10 @@
+use_default_settings: true
+
+server:
+  # The API applies a per-client search limit. Docker publishes this service on loopback only.
+  limiter: false
+
+search:
+  formats:
+    - html
+    - json

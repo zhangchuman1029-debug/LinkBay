@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,11 +24,13 @@ import {
   MoreHorizontal,
   Plus,
   QrCode,
+  ScanLine,
   Search,
   Send,
   Settings2,
   ShieldCheck,
   Sparkles,
+  LogOut,
   UsersRound,
   X,
 } from 'lucide-react'
@@ -44,16 +46,24 @@ import {
   type EventItem,
   type Post,
 } from './data/mock'
-import { requestCommunityRecommendations, resolveCommunityRecommendations } from './services/ai.js'
-import { agentService, inferTask } from './services/agent.js'
+import { inferTask } from './services/agent.js'
 import type { CommunityDraft, EventPlan, PlanInput, Task } from './services/agent.js'
 import { externalDemoContent } from './data/externalDemo'
 import { ExternalCommunitiesPage, ExternalCommunityDetail, platformLabel } from './components/ExternalCommunities'
-import { hasExternalCommunityUrl, readExternalCommunities, removeExternalCommunity, saveExternalCommunity } from './services/externalCommunities.js'
+import { CommunityDiscovery } from './components/CommunityDiscovery'
+import type { DiscoveredCommunity } from './components/CommunityDiscovery'
+import { AgentConversationPage } from './components/AgentConversationPage'
+import { createExternalCommunity, hasExternalCommunityUrl, readExternalCommunities, removeExternalCommunity, saveExternalCommunity } from './services/externalCommunities.js'
 import type { ExternalCommunity, ExternalCommunityContent } from './services/externalCommunities.js'
+import { canAccessAppScreen, clearDemoSession, readDemoSession } from './services/demoAuth.js'
+import type { DemoAuthInput, DemoSession } from './services/demoAuth.js'
+import { localQrDemoHref } from './services/demoQr.js'
+import { normalizeInterests, readUserProfile, saveUserProfile } from './services/profile.js'
+import type { UserProfile } from './services/profile.js'
+import { DemoAuthPage, PublicWelcomePage } from './components/PublicExperience'
 
 type Screen = 'communities' | 'feed' | 'events' | 'assistant' | 'profile' | 'detail' | 'external-detail'
-type ModalKind = 'create' | 'verify' | 'event' | 'post' | 'settings' | null
+type ModalKind = 'create' | 'verify' | 'event' | 'post' | 'settings' | 'profile-edit' | null
 const navigation: { id: Exclude<Screen, 'detail' | 'external-detail'>; label: string; shortLabel: string; icon: typeof Compass }[] = [
   { id: 'communities', label: '社群', shortLabel: '社群', icon: Compass },
   { id: 'feed', label: '动态', shortLabel: '动态', icon: MessageCircle },
@@ -67,6 +77,59 @@ function cn(...values: Array<string | false | undefined>) {
 }
 
 function App() {
+  const [demoSession, setDemoSession] = useState<DemoSession | null>(() => {
+    try {
+      return readDemoSession(window.localStorage)
+    } catch {
+      return null
+    }
+  })
+  const [authMode, setAuthMode] = useState<DemoAuthInput['mode'] | null>(null)
+
+  function logoutDemo() {
+    try {
+      clearDemoSession(window.localStorage)
+      setDemoSession(null)
+      setAuthMode(null)
+    } catch {
+      return false
+    }
+    return true
+  }
+
+  if (demoSession && canAccessAppScreen(demoSession, 'communities')) {
+    return <MemberSpace key={demoSession.email} userId={demoSession.email} onLogout={logoutDemo} />
+  }
+
+  return <div className="public-experience-shell">
+    <header className="public-topbar">
+      <button className="brand-lockup" onClick={() => setAuthMode(null)}>
+        <span className="brand-mark"><span /><span /><span /></span>
+        <span className="brand-name">BayLink</span>
+      </button>
+      <div>
+        <button className="button button-text" onClick={() => setAuthMode('login')}>登录</button>
+        <button className="button button-dark" onClick={() => setAuthMode('register')}>注册 <ArrowRight size={15} /></button>
+      </div>
+    </header>
+    <main>
+      {authMode
+        ? <DemoAuthPage key={authMode} mode={authMode} onModeChange={setAuthMode} onBack={() => setAuthMode(null)} onSuccess={setDemoSession} />
+        : <PublicWelcomePage onOpenAuth={() => setAuthMode('login')} />}
+    </main>
+    <footer className="public-footer"><ShieldCheck size={14} />登录或注册为演示流程，不会创建真实账户。</footer>
+  </div>
+}
+
+function MemberSpace({ userId, onLogout }: { userId: string; onLogout: () => boolean }) {
+  const [profile, setProfile] = useState<UserProfile>(() => {
+    const fallback = { ...currentUser, pronouns: '她' }
+    try {
+      return readUserProfile(window.localStorage, userId, fallback)
+    } catch {
+      return fallback
+    }
+  })
   const [screen, setScreen] = useState<Screen>('communities')
   const [selectedCommunityId, setSelectedCommunityId] = useState('lens-club')
   const [communities, setCommunities] = useState(starterCommunities)
@@ -89,7 +152,7 @@ function App() {
     }
   })
   const [selectedExternalCommunityId, setSelectedExternalCommunityId] = useState('')
-  const [communityCategory, setCommunityCategory] = useState<'my' | 'external'>('my')
+  const [communityCategory, setCommunityCategory] = useState<'my' | 'external' | 'discover'>('my')
 
   const selectedCommunity = communities.find((community) => community.id === selectedCommunityId) ?? communities[0]
   const selectedExternalCommunity = externalCommunities.find((community) => community.id === selectedExternalCommunityId)
@@ -105,8 +168,11 @@ function App() {
     setMobileMenuOpen(false)
   }
 
+  function logoutDemo() {
+    if (!onLogout()) showToast('无法清除本地演示会话，请稍后重试')
+  }
+
   function openAgent(task?: Task, prompt = '') {
-    if (task === 'create') { setAgentDraft(undefined); setModal('create'); return }
     setAgentOrigin(screen)
     setAssistantTask(task)
     setAssistantPrompt(prompt)
@@ -155,6 +221,27 @@ function App() {
     }
   }
 
+  function saveDiscoveredCommunity(community: DiscoveredCommunity) {
+    const saved = createExternalCommunity({
+      id: `external-${crypto.randomUUID?.() ?? Date.now().toString(36)}`,
+      ownerId: 'baylink-demo-user',
+      url: community.sourceUrl,
+      name: community.name ?? '',
+      description: community.description ?? '',
+      profileSource: 'web',
+      discovery: {
+        location: community.location,
+        interests: community.interests,
+        languages: community.languages,
+        accessibility: community.accessibility,
+        summary: community.summary,
+        publicEvents: community.publicEvents,
+        discoveredAt: community.discoveredAt ?? null,
+      },
+    })
+    addExternalCommunity(saved)
+  }
+
   function openExternalCommunity(community: ExternalCommunity) {
     setSelectedExternalCommunityId(community.id)
     setCommunityCategory('external')
@@ -192,8 +279,8 @@ function App() {
     const nextPost: Post = {
       id: Date.now(),
       communityId: selectedCommunityId,
-      author: currentUser.name,
-      avatar: currentUser.avatar,
+      author: profile.name,
+      avatar: profile.avatar,
       time: '刚刚',
       text,
       likes: 0,
@@ -240,6 +327,7 @@ function App() {
     : screen === 'detail'
     ? <CommunityDetail
         community={selectedCommunity}
+        profile={profile}
         posts={posts.filter((post) => post.communityId === selectedCommunity.id)}
         events={events.filter((event) => event.communityId === selectedCommunity.id)}
         onLike={toggleLike}
@@ -256,11 +344,13 @@ function App() {
           onAddExternal={addExternalCommunity}
           onOpenExternal={openExternalCommunity}
           onRemoveExternal={removeExternal}
-          onExternalDiscover={() => { setCommunityCategory('external'); navigate('communities') }}
+          onExternalDiscover={() => openAgent('external-search', externalCommunities.length ? '整理我已保存的外部社群近期公开活动消息，并附来源链接' : '搜索 Telegram、Discord 和 WhatsApp 的公开社群及近期活动，并附来源链接')}
+          onSaveDiscovered={saveDiscoveredCommunity}
           events={events}
           onOpenCommunity={openCommunity}
           onOpenEvent={openEvent}
           onVerify={(community) => { setSelectedCommunityId(community.id); setModal('verify') }}
+          qrDemoHref={localQrDemoHref(import.meta.env.DEV, import.meta.env.MODE, window.location.hostname)}
           onCreate={() => setModal('create')}
           onOpenAgent={openAgent}
         />
@@ -276,23 +366,24 @@ function App() {
         : screen === 'events'
           ? <EventsPage events={events} communities={communities} onOpenEvent={openEvent} onCreate={() => setModal('event')} />
           : screen === 'assistant'
-            ? <AssistantPage
-                key={`${assistantTask ?? 'agent'}-${assistantPrompt}`}
-                task={assistantTask}
-                initialPrompt={assistantPrompt}
-                context={agentOrigin === 'detail' ? selectedCommunity : undefined}
-                origin={agentOrigin}
-                interests={currentUser.interests}
-                communities={communities}
-                events={events}
-                onBack={() => navigate(agentOrigin)}
-                onOpenCommunity={openCommunity}
-                onCreateCommunity={(draft) => { setAgentDraft(draft); setModal('create') }}
-                onSavePlan={saveAgentPlan}
-                externalContent={externalDemoContent}
-                onToast={showToast}
-              />
-            : <ProfilePage communities={joinedCommunities} onOpenCommunity={openCommunity} onSettings={() => setModal('settings')} />
+          ? <AgentConversationPage
+                  key={`${assistantTask ?? 'agent'}-${assistantPrompt}`}
+                  task={assistantTask}
+                  initialPrompt={assistantPrompt}
+                  context={agentOrigin === 'detail' ? selectedCommunity : undefined}
+                  interests={profile.interests}
+                  communities={communities}
+                  events={events}
+                  externalCommunities={externalCommunities}
+                  onBack={() => navigate(agentOrigin)}
+                  onOpenCommunity={openCommunity}
+                  onOpenEvent={openEvent}
+                  onOpenCreate={(draft) => { setAgentDraft(draft); setModal('create') }}
+                  onSavePlan={saveAgentPlan}
+                  onGoEvents={() => navigate('events')}
+                  onToast={showToast}
+                />
+            : <ProfilePage profile={profile} communities={joinedCommunities} onOpenCommunity={openCommunity} onSettings={() => setModal('settings')} onEditProfile={() => setModal('profile-edit')} onLogout={logoutDemo} />
 
   return (
     <div className="app-shell">
@@ -334,8 +425,8 @@ function App() {
           <ArrowUpRight size={15} className="offline-arrow" />
         </button>
         <button className="user-switcher" onClick={() => navigate('profile')}>
-          <img src={currentUser.avatar} alt="林知夏" />
-          <span className="user-switcher-copy"><b>{currentUser.name}</b><small>{currentUser.city}</small></span>
+          <img src={profile.avatar} alt={profile.name} />
+          <span className="user-switcher-copy"><b>{profile.name}</b><small>{profile.city}</small></span>
           <MoreHorizontal size={19} />
         </button>
       </aside>
@@ -363,7 +454,7 @@ function App() {
             </div>
             <button className="topbar-agent-button" onClick={() => openAgent()} aria-label="打开 BayLink AI"><span className="topbar-agent-orb"><Sparkles size={14} /></span><span>问 BayLink AI</span></button>
             <button className="topbar-bell icon-button" aria-label="通知" onClick={() => showToast('你暂时没有新的通知')}><Bell size={18} /><i /></button>
-            <button className="topbar-avatar" aria-label="打开个人资料" onClick={() => navigate('profile')}><img src={currentUser.avatar} alt="" /></button>
+            <button className="topbar-avatar" aria-label="打开个人资料" onClick={() => navigate('profile')}><img src={profile.avatar} alt="" /></button>
           </div>
         </header>
 
@@ -373,11 +464,22 @@ function App() {
       <MobileNav screen={screen} onNavigate={navigate} />
       {modal === 'create' && <CreateCommunityModal initialDraft={agentDraft} onClose={() => { setModal(null); setAgentDraft(undefined) }} onComplete={(community) => { addCommunity(community); setAgentDraft(undefined) }} />}
       {modal === 'verify' && <VerificationModal community={selectedCommunity} onClose={() => setModal(null)} onToast={showToast} />}
-      {modal === 'post' && <CreatePostModal community={selectedCommunity} communities={joinedCommunities} onClose={() => setModal(null)} onPublish={publishPost} />}
+      {modal === 'post' && <CreatePostModal community={selectedCommunity} communities={joinedCommunities} profile={profile} onClose={() => setModal(null)} onPublish={publishPost} />}
       {modal === 'event' && (selectedEvent
         ? <EventModal event={events.find((item) => item.id === selectedEvent.id) ?? selectedEvent} community={communities.find((item) => item.id === selectedEvent.communityId)} onClose={() => { setModal(null); setSelectedEvent(null) }} onRegister={toggleRegistration} />
         : <CreateEventModal community={selectedCommunity} onClose={() => setModal(null)} onCreate={createEvent} />)}
       {modal === 'settings' && <SettingsModal onClose={() => setModal(null)} onToast={showToast} />}
+      {modal === 'profile-edit' && <EditProfileModal profile={profile} onClose={() => setModal(null)} onSave={(nextProfile) => {
+        try {
+          saveUserProfile(window.localStorage, userId, nextProfile)
+          setProfile(nextProfile)
+          setModal(null)
+          showToast('个人资料已保存')
+        } catch {
+          return false
+        }
+        return true
+      }} />}
       {toast && <div className="toast"><CircleCheck size={17} />{toast}</div>}
     </div>
   )
@@ -410,37 +512,53 @@ function CommunitiesPage({
   onOpenExternal,
   onRemoveExternal,
   onExternalDiscover,
+  onSaveDiscovered,
   events,
   onOpenCommunity,
   onOpenEvent,
   onVerify,
   onCreate,
   onOpenAgent,
+  qrDemoHref,
 }: {
   communities: Community[]
   externalCommunities: ExternalCommunity[]
-  category: 'my' | 'external'
-  onCategoryChange: (category: 'my' | 'external') => void
+  category: 'my' | 'external' | 'discover'
+  onCategoryChange: (category: 'my' | 'external' | 'discover') => void
   onAddExternal: (community: ExternalCommunity) => void
   onOpenExternal: (community: ExternalCommunity) => void
   onRemoveExternal: (community: ExternalCommunity) => void
   onExternalDiscover: () => void
+  onSaveDiscovered: (community: DiscoveredCommunity) => void
   events: EventItem[]
   onOpenCommunity: (community: Community) => void
   onOpenEvent: (event: EventItem) => void
   onVerify: (community: Community) => void
   onCreate: () => void
   onOpenAgent: (task?: Task, prompt?: string) => void
+  qrDemoHref?: string
 }) {
   const myCommunities = communities.filter((community) => community.joined)
   const discovery = communities.filter((community) => !community.joined)
   const featuredEvent = events[0]
+
+  if (category === 'discover') {
+    return <div className="external-communities-layout">
+      <div className="community-category-tabs" role="tablist" aria-label="社群分类">
+        <button role="tab" aria-selected="false" onClick={() => onCategoryChange('my')}>My Communities</button>
+        <button role="tab" aria-selected="false" onClick={() => onCategoryChange('external')}>External Communities <span>{externalCommunities.length}</span></button>
+        <button role="tab" aria-selected="true" className="active">Discover</button>
+      </div>
+      <CommunityDiscovery onSave={onSaveDiscovered} />
+    </div>
+  }
 
   if (category === 'external') {
     return <div className="external-communities-layout">
       <div className="community-category-tabs" role="tablist" aria-label="社群分类">
         <button role="tab" aria-selected="false" onClick={() => onCategoryChange('my')}>My Communities</button>
         <button role="tab" aria-selected="true" className="active">External Communities <span>{externalCommunities.length}</span></button>
+        <button role="tab" aria-selected="false" onClick={() => onCategoryChange('discover')}>Discover</button>
       </div>
       <ExternalCommunitiesPage
         ownerId="baylink-demo-user"
@@ -448,7 +566,7 @@ function CommunitiesPage({
         onAdd={onAddExternal}
         onOpen={onOpenExternal}
         onRemove={onRemoveExternal}
-        onDiscover={() => onOpenAgent('external-search', '浏览外部社群 Demo 示例')}
+        onDiscover={onExternalDiscover}
       />
     </div>
   }
@@ -458,6 +576,7 @@ function CommunitiesPage({
       <div className="community-category-tabs" role="tablist" aria-label="社群分类">
         <button role="tab" aria-selected="true" className="active">My Communities</button>
         <button role="tab" aria-selected="false" onClick={() => onCategoryChange('external')}>External Communities <span>{externalCommunities.length}</span></button>
+        <button role="tab" aria-selected="false" onClick={() => onCategoryChange('discover')}>Discover</button>
       </div>
       <div className="welcome-row">
         <div>
@@ -465,7 +584,10 @@ function CommunitiesPage({
           <h1>让每一次相遇，<br className="small-only" />都有连接的可能。</h1>
           <p>发现同频的人，加入有趣的社群，让线下的相遇延续到线上。</p>
         </div>
-        <button className="button button-dark" onClick={onCreate}><Plus size={17} />创建社群</button>
+        <div className="communities-heading-actions">
+          {qrDemoHref && <a className="button button-outline" href={qrDemoHref}><ScanLine size={16} />扫码加入</a>}
+          <button className="button button-dark" onClick={onCreate}><Plus size={17} />创建社群</button>
+        </div>
       </div>
 
       <HomepageAgentCard onOpenAgent={onOpenAgent} />
@@ -647,8 +769,9 @@ function EventCard({ event, community, onClick }: { event: EventItem; community?
   </article>
 }
 
-function CommunityDetail({ community, posts, events, onLike, onOpenEvent, onCreatePost, onToast }: {
+function CommunityDetail({ community, profile, posts, events, onLike, onOpenEvent, onCreatePost, onToast }: {
   community: Community
+  profile: UserProfile
   posts: Post[]
   events: EventItem[]
   onLike: (id: number) => void
@@ -669,7 +792,7 @@ function CommunityDetail({ community, posts, events, onLike, onOpenEvent, onCrea
     <div className="community-subbar"><div className="community-tab-list">{tabs.map((item) => <button key={item} className={cn(tab === item && 'community-tab-active')} onClick={() => setTab(item)}>{item}{item === '动态' && <span>{posts.length}</span>}</button>)}</div><div className="community-subbar-right"><AvatarStack count={4} compact /><span>{community.members} 位成员</span><button className="button button-dark button-small" onClick={() => onToast('请在社群现场展示邀请二维码')}>邀请成员 <Plus size={15} /></button></div></div>
     <div className="community-detail-grid">
       <section className="detail-main">
-        {tab === '动态' && <><button className="create-post-inline" onClick={onCreatePost}><img src={currentUser.avatar} alt="" /><span>分享一段共同经历…</span><ImagePlus size={18} /></button><div className="feed-stream detail-feed">{posts.length ? posts.map((post) => <PostCard key={post.id} post={post} community={community} onLike={() => onLike(post.id)} onOpenCommunity={() => undefined} />) : <EmptyState title="社群刚刚相遇" detail="发布第一条动态，让共同经历开始沉淀。" />}</div></>}
+        {tab === '动态' && <><button className="create-post-inline" onClick={onCreatePost}><img src={profile.avatar} alt="" /><span>分享一段共同经历…</span><ImagePlus size={18} /></button><div className="feed-stream detail-feed">{posts.length ? posts.map((post) => <PostCard key={post.id} post={post} community={community} onLike={() => onLike(post.id)} onOpenCommunity={() => undefined} />) : <EmptyState title="社群刚刚相遇" detail="发布第一条动态，让共同经历开始沉淀。" />}</div></>}
         {tab === '活动' && <div className="detail-tab-content"><SectionTitle title="社群活动" detail="在线下见面，让共同兴趣发生。" action={<button className="text-action" onClick={() => onToast('活动创建表单已打开')}>发布活动 <Plus size={15} /></button>} />{events.length ? <div className="events-list detail-events">{events.map((event) => <EventCard key={event.id} event={event} community={community} onClick={() => onOpenEvent(event)} />)}</div> : <EmptyState title="还没有安排活动" detail="约一次线下见面，认识社群里的新朋友。" />}</div>}
         {tab === '成员' && <div className="detail-tab-content"><SectionTitle title="一起在这里的人" detail={`${community.members} 位成员，因为相似的兴趣相聚。`} /><div className="member-grid">{communityMembers.map((member) => <article className="member-card" key={member.name}><img src={member.image} alt={member.name} /><div><b>{member.name}</b><span>{member.role}</span></div><button className="icon-button tiny" onClick={() => onToast(`已打开 ${member.name} 的个人资料`)}><ArrowUpRight size={15} /></button></article>)}</div></div>}
         {tab === '关于' && <div className="detail-tab-content about-content"><span className="community-category">关于这个社群</span><h2>从线下相遇开始，<br />保持对城市的好奇。</h2><p>{community.description} 这里欢迎愿意分享、愿意倾听，也愿意在合适的时机一起出门的人。</p><div className="about-facts"><span><MapPin size={16} />常驻城市 <b>{community.city}</b></span><span><UsersRound size={16} />社群成员 <b>{community.members} 位</b></span><span><ShieldCheck size={16} />加入方式 <b>现场扫码认证</b></span></div></div>}
@@ -679,117 +802,27 @@ function CommunityDetail({ community, posts, events, onLike, onOpenEvent, onCrea
   </div>
 }
 
-type AssistantMode = '活动策划' | '社群推荐' | '外部搜索' | '跨社群摘要' | '活动发现'
-
-function AssistantPage(props: {
-  task?: Task
-  initialPrompt: string
-  context?: Community
-  interests: string[]
-  communities: Community[]
-  events: EventItem[]
-  externalContent: ExternalCommunityContent[]
-  origin: Screen
-  onBack: () => void
-  onOpenCommunity: (community: Community) => void
-  onCreateCommunity: (draft: CommunityDraft) => void
-  onSavePlan: (plan: EventPlan, input: PlanInput) => void
-  onToast: (message: string) => void
-}) {
-  const { task, initialPrompt, interests, communities } = props
-  const initialMode: AssistantMode = task === 'discover' ? '社群推荐'
-    : task === 'external-search' ? '外部搜索'
-      : task === 'cross-community-summary' ? '跨社群摘要'
-        : task === 'event-discovery' ? '活动发现'
-          : '活动策划'
-  const [mode, setMode] = useState<AssistantMode>(initialMode)
-  const [eventType, setEventType] = useState('城市漫步')
-  const [participants, setParticipants] = useState(12)
-  const [budget, setBudget] = useState(800)
-  const [city, setCity] = useState(props.context?.city.split(/[ ·,，]/)[0] ?? '深圳')
-  const [query, setQuery] = useState(initialPrompt || interests.slice(0, 3).join('、'))
-  const [plan, setPlan] = useState<EventPlan | null>(null)
-  const [recommendations, setRecommendations] = useState<Array<{ community: Community; reason: string }>>([])
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function generatePlan(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setBusy(true)
-    setError('')
-    setPlan(null)
-    try {
-      setPlan(await agentService.plan({ eventType, participants, budget, city, date: '', location: city }))
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : '活动方案暂时不可用，请稍后重试。')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function findCommunities(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setBusy(true)
-    setError('')
-    setRecommendations([])
-    const candidates = communities.filter((community) => !community.joined).slice(0, 50)
-    try {
-      const response = await requestCommunityRecommendations({
-        interests: [...interests, ...query.split(/[、，,\s]+/)].filter(Boolean).slice(0, 10),
-        communities: candidates.map(({ id, name, category, city: communityCity, description }) => ({ id, name, category, city: communityCity, description })),
-      })
-      setRecommendations(resolveCommunityRecommendations(response.items, candidates))
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : '社群推荐暂时不可用，请稍后重试。')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <div className="assistant-page">
-    <div className="assistant-intro"><span className="ai-orbit"><Sparkles size={23} /></span><div className="eyebrow">CONNECT BEYOND BOUNDARIES</div><h1>BayLink AI 助手</h1><p>为活动构思安排，也根据兴趣发现社群。</p></div>
-    <div className="assistant-tabs">{(['活动策划', '社群推荐', '外部搜索', '跨社群摘要', '活动发现'] as const).map((item) => <button key={item} className={cn(mode === item && 'assistant-tab-active')} onClick={() => { setMode(item); setError('') }}><span>{item === '活动策划' || item === '活动发现' ? <CalendarDays size={17} /> : item === '社群推荐' || item === '跨社群摘要' ? <Compass size={17} /> : <Globe2 size={17} />}</span>{item}<ArrowUpRight size={14} /></button>)}</div>
-    {mode === '活动策划' ? <div className="assistant-tool-layout">
-      <form className="assistant-form-card" onSubmit={generatePlan}><span className="tool-kicker"><Sparkles size={15} />活动策划</span><h2>为下一次相聚<br />整理一些灵感。</h2><p>填写活动的基本条件，AI 会协助生成一份可继续调整的初稿。</p>
-        <label>活动类型<select value={eventType} onChange={(change) => setEventType(change.target.value)}><option>城市漫步</option><option>咖啡围桌</option><option>创作工作坊</option><option>周末徒步</option></select></label>
-        <div className="form-two-col"><label>参与人数<input type="number" min="2" max="200" value={participants} onChange={(change) => setParticipants(Number(change.target.value))} required /></label><label>预算上限<input type="number" min="0" max="20000" value={budget} onChange={(change) => setBudget(Number(change.target.value))} required /></label></div>
-        <label>活动城市<select value={city} onChange={(change) => setCity(change.target.value)}><option>深圳</option><option>香港</option><option>广州</option><option>澳门</option></select></label>
-        <button className="button button-dark button-full" type="submit" disabled={busy}><Sparkles size={16} />{busy ? '正在整理…' : '生成活动灵感'}</button><span className="ai-disclaimer"><ShieldCheck size={13} />内容为建议，具体安排由组织者确认。</span>
-      </form>
-      <div className="assistant-result-card">{error ? <div className="result-empty"><h3>{error}</h3><p>请稍后重试。</p></div> : plan ? <div className="activity-plan"><span className="eyebrow">活动灵感 · {plan.source === 'live' ? 'AI 生成' : '演示方案'}</span><h2>{city} · {eventType}</h2><p>{plan.lead}</p>{plan.timeline.map((item) => <div className="plan-timeline-item" key={`${item.time}-${item.title}`}><b>{item.time}　{item.title}</b><p>{item.description}</p></div>)}<div className="plan-budget">{plan.budget.map((item) => <div key={item.label}><span>{item.label}</span><b>¥{item.amount}</b></div>)}</div></div> : <div className="result-empty"><span className="eyebrow">从一个想法开始</span><h3>填好条件，<br />一起安排一次见面。</h3><p>生成的内容只是活动初稿，方便你和社群成员继续讨论。</p></div>}</div>
-    </div> : mode === '社群推荐' ? <div className="recommendation-page"><div className="recommendation-head"><div><span className="tool-kicker"><Compass size={15} />社群推荐</span><h2>按兴趣发现社群。</h2><p>推荐仅从当前已有社群中筛选。</p></div></div>
-      <form className="external-assistant-search" onSubmit={findCommunities}><Search size={15} /><input value={query} onChange={(change) => setQuery(change.target.value)} placeholder="输入兴趣或城市" aria-label="输入兴趣或城市" /><button className="button button-dark" type="submit" disabled={busy}>{busy ? '正在查找…' : '发现社群'}</button></form>
-      {error ? <p role="alert">{error}</p> : recommendations.length ? <div className="recommendation-grid">{recommendations.map(({ community, reason }) => <article className="recommendation-card" key={community.id}><img src={community.cover} alt="" /><div className="recommendation-card-copy"><span className="community-category">{community.category} · {community.city}</span><h3>{community.name}</h3><p>{reason}</p></div></article>)}</div> : <div className="result-empty"><h3>输入兴趣，看看有哪些社群。</h3><p>推荐结果来自现有社群资料，不会自动创建成员关系。</p></div>}
-    </div> : <ExternalAssistantPanel key={mode} mode={mode} content={props.externalContent} />}
-  </div>
-}
-
-function ExternalAssistantPanel({ mode, content }: { mode: Exclude<AssistantMode, '活动策划' | '社群推荐'>; content: ExternalCommunityContent[] }) {
-  const [query, setQuery] = useState('')
-  const demoContent = content.filter((item) => item.isDemo && item.accessLevel === 'demo')
-  const selected = demoContent.filter((item) => mode !== '活动发现' || item.contentType === 'event')
-  const terms = query.toLowerCase().split(/[\s，。！？、,!?;；]+/).filter((term) => term.length > 1)
-  const results = mode === '跨社群摘要' || !terms.length
-    ? selected
-    : selected.filter((item) => terms.some((term) => `${item.communityName} ${item.content} ${item.platform}`.toLowerCase().includes(term)))
-  const title = mode === '外部搜索' ? 'External Community Search' : mode === '跨社群摘要' ? 'Cross-Community Summary' : 'Event Discovery'
-  const description = mode === '跨社群摘要'
-    ? `演示摘要依据 ${results.length} 条标记为 Demo 的样例内容整理。`
-    : '当前只展示 Demo 样例。BayLink 尚未连接真实平台内容。'
-
-  return <section className="external-assistant-panel">
-    <div className="external-assistant-heading"><span className="demo-label">DEMO MODE</span><h2>{title}</h2><p>{description}</p></div>
-    {mode === '外部搜索' && <label className="external-assistant-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索示例平台、社群或消息" aria-label="搜索外部 Demo 内容" /></label>}
-    {mode === '跨社群摘要' && <div className="external-summary-copy">{results.length ? results.map((item) => <p key={item.id}>“{item.content}” <span>— {item.communityName} · {platformLabel(item.platform)}</span></p>) : <p>当前没有可汇总的 Demo 内容。</p>}</div>}
-    {results.length ? <div className="external-assistant-results">{results.map((item) => <article className="external-assistant-card" key={item.id}><div className="external-assistant-card-source"><span className={`external-platform-mark platform-${item.platform}`}>{item.platform.slice(0, 1).toUpperCase()}</span><div><b>{platformLabel(item.platform)} · {item.communityName}</b><small>{item.contentType} · <span className="demo-label">Demo</span></small></div></div><p>{item.content}</p><div className="external-assistant-citation"><span>{item.authorName ? `Original Author · ${item.authorName}` : 'Original Author unavailable'}</span><span>{item.originalTimestamp ? `演示时间 · ${new Date(item.originalTimestamp).toLocaleString()}` : 'Timestamp unavailable'}</span><span>Original link unavailable · Demo</span></div></article>)}</div> : <EmptyState title="没有找到可展示的内容" detail="真实外部内容需要完成平台授权后才能搜索。" />}
-  </section>
-}
-
-function ProfilePage({ communities, onOpenCommunity, onSettings }: { communities: Community[]; onOpenCommunity: (community: Community) => void; onSettings: () => void }) {
-  const [following, setFollowing] = useState(false)
+function ProfilePage({ profile, communities, onOpenCommunity, onSettings, onEditProfile, onLogout }: { profile: UserProfile; communities: Community[]; onOpenCommunity: (community: Community) => void; onSettings: () => void; onEditProfile: () => void; onLogout: () => void }) {
   return <div className="profile-page">
-    <PageHeading eyebrow="个人空间" title="我的" subtitle="你的兴趣、社群和共同经历。" action={<button className="icon-button settings-button" aria-label="设置" onClick={onSettings}><Settings2 size={18} /></button>} />
-    <section className="profile-hero-card"><div className="profile-cover" /><div className="profile-info"><img src={currentUser.avatar} alt={currentUser.name} /><div className="profile-name-group"><h2>{currentUser.name}<span>她</span></h2><p><MapPin size={14} />{currentUser.city}</p></div><button className="button button-outline profile-edit" onClick={onSettings}>编辑资料</button></div><p className="profile-bio">{currentUser.bio}</p><div className="profile-interests">{currentUser.interests.map((interest) => <span key={interest}>{interest}</span>)}<button onClick={() => setFollowing((value) => !value)}><Plus size={13} />{following ? '已关注偏好' : '添加兴趣'}</button></div><div className="profile-stats"><div><b>{communities.length}</b><span>加入社群</span></div><div><b>12</b><span>参与活动</span></div><div><b>38</b><span>分享动态</span></div><div><b>2024</b><span>加入湾聚</span></div></div></section>
+    <PageHeading eyebrow="个人空间" title="我的" subtitle="你的兴趣、社群和共同经历。" action={<div className="profile-heading-actions"><button className="button button-text" onClick={onLogout}><LogOut size={15} />退出演示登录</button><button className="icon-button settings-button" aria-label="设置" onClick={onSettings}><Settings2 size={18} /></button></div>} />
+    <section className="profile-hero-card">
+      <div className="profile-cover" />
+      <div className="profile-info">
+        <img src={profile.avatar} alt={profile.name} />
+        <div className="profile-name-group">
+          <h2>{profile.name}{profile.pronouns !== '不显示' && <span>{profile.pronouns}</span>}</h2>
+          {profile.englishName && <p className="profile-english-name">{profile.englishName}</p>}
+          <p><MapPin size={14} />{profile.city}</p>
+        </div>
+        <button className="button button-outline profile-edit" onClick={onEditProfile}>编辑资料</button>
+      </div>
+      {profile.bio && <p className="profile-bio">{profile.bio}</p>}
+      <div className="profile-interests">
+        {profile.interests.map((interest) => <span key={interest}>{interest}</span>)}
+        <button onClick={onEditProfile}><Plus size={13} />编辑兴趣</button>
+      </div>
+      <div className="profile-stats"><div><b>{communities.length}</b><span>加入社群</span></div><div><b>12</b><span>参与活动</span></div><div><b>38</b><span>分享动态</span></div><div><b>2024</b><span>加入湾聚</span></div></div>
+    </section>
     <section className="section-block profile-community-section"><SectionTitle title="我的社群" detail="因兴趣而相遇，因经历而熟悉。" action={<button className="text-action">查看全部 <ArrowRight size={15} /></button>} /><div className="profile-community-list">{communities.map((community) => <button className="profile-community-row" key={community.id} onClick={() => onOpenCommunity(community)}><img src={community.cover} alt="" /><span><b>{community.name}</b><small>{community.category} · {community.city}</small></span><span className="profile-community-count"><UsersRound size={14} />{community.members}</span><ChevronRight size={17} /></button>)}</div></section>
     <section className="profile-security-note"><ShieldCheck size={18} /><div><b>你的个人社群内容已加密保护</b><p>只有当前社群成员能够访问你分享的内容。</p></div><button onClick={onSettings}>管理安全设置 <ArrowRight size={14} /></button></section>
   </div>
@@ -870,11 +903,92 @@ function VerificationModal({ community, onClose, onToast }: { community: Communi
   </Modal>
 }
 
-function CreatePostModal({ community, communities, onClose, onPublish }: { community: Community; communities: Community[]; onClose: () => void; onPublish: (text: string) => void }) {
+function CreatePostModal({ community, communities, profile, onClose, onPublish }: { community: Community; communities: Community[]; profile: UserProfile; onClose: () => void; onPublish: (text: string) => void }) {
   const [text, setText] = useState('')
   const [target, setTarget] = useState(community.id)
   const destination = communities.find((item) => item.id === target) ?? community
-  return <Modal onClose={onClose} size="medium"><ModalHeader eyebrow="留下共同经历" title="发布动态" onClose={onClose} /><form className="post-create-form" onSubmit={(event) => { event.preventDefault(); if (text.trim()) onPublish(text.trim()) }}><div className="post-create-target"><img src={destination.cover} alt="" /><span><small>发布到</small><b>{destination.name}</b></span><select value={target} onChange={(event) => setTarget(event.target.value)} aria-label="选择发布社群">{communities.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown size={14} /></div><div className="post-create-author"><img src={currentUser.avatar} alt="" /><b>{currentUser.name}</b><span><ShieldCheck size={13} />仅社群成员可见</span></div><textarea value={text} onChange={(event) => setText(event.target.value)} placeholder="最近有什么想和大家分享的？" autoFocus rows={5} required /><div className="post-composer-tools"><button type="button" onClick={() => document.getElementById('post-image-upload')?.click()}><ImagePlus size={17} />照片</button><button type="button" onClick={() => { setText((value) => `${value}${value ? '\n' : ''}#线下相遇 `) }}><MapPin size={17} />地点</button><input id="post-image-upload" type="file" accept="image/*" hidden /></div><div className="modal-actions"><button type="button" className="button button-text" onClick={onClose}>取消</button><button className="button button-dark" disabled={!text.trim()}>发布动态 <Send size={15} /></button></div></form></Modal>
+  return <Modal onClose={onClose} size="medium"><ModalHeader eyebrow="留下共同经历" title="发布动态" onClose={onClose} /><form className="post-create-form" onSubmit={(event) => { event.preventDefault(); if (text.trim()) onPublish(text.trim()) }}><div className="post-create-target"><img src={destination.cover} alt="" /><span><small>发布到</small><b>{destination.name}</b></span><select value={target} onChange={(event) => setTarget(event.target.value)} aria-label="选择发布社群">{communities.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown size={14} /></div><div className="post-create-author"><img src={profile.avatar} alt="" /><b>{profile.name}</b><span><ShieldCheck size={13} />仅社群成员可见</span></div><textarea value={text} onChange={(event) => setText(event.target.value)} placeholder="最近有什么想和大家分享的？" autoFocus rows={5} required /><div className="post-composer-tools"><button type="button" onClick={() => document.getElementById('post-image-upload')?.click()}><ImagePlus size={17} />照片</button><button type="button" onClick={() => { setText((value) => `${value}${value ? '\n' : ''}#线下相遇 `) }}><MapPin size={17} />地点</button><input id="post-image-upload" type="file" accept="image/*" hidden /></div><div className="modal-actions"><button type="button" className="button button-text" onClick={onClose}>取消</button><button className="button button-dark" disabled={!text.trim()}>发布动态 <Send size={15} /></button></div></form></Modal>
+}
+
+function EditProfileModal({ profile, onClose, onSave }: { profile: UserProfile; onClose: () => void; onSave: (profile: UserProfile) => boolean }) {
+  const [form, setForm] = useState({ ...profile, interestsText: profile.interests.join('、') })
+  const [avatarError, setAvatarError] = useState('')
+  const [formError, setFormError] = useState('')
+  const [readingAvatar, setReadingAvatar] = useState(false)
+  const avatarInput = useRef<HTMLInputElement>(null)
+
+  async function chooseAvatar(file?: File) {
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setAvatarError('请选择图片文件。')
+      return
+    }
+    setAvatarError('')
+    setReadingAvatar(true)
+    const imageUrl = URL.createObjectURL(file)
+    try {
+      const image = new Image()
+      image.src = imageUrl
+      await image.decode()
+      const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('当前浏览器无法处理这张图片。')
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const avatar = canvas.toDataURL('image/jpeg', 0.82)
+      if (avatar.length > 700_000) throw new Error('图片压缩后仍然过大，请选择较小的图片。')
+      setForm((current) => ({ ...current, avatar }))
+      setAvatarError('')
+    } catch (error) {
+      setAvatarError(error instanceof Error ? error.message : '无法读取这张图片。')
+    } finally {
+      URL.revokeObjectURL(imageUrl)
+      setReadingAvatar(false)
+    }
+  }
+
+  function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (readingAvatar) return
+    if (!form.name.trim() || !form.city.trim()) {
+      setFormError('请输入昵称和所在城市。')
+      return
+    }
+    const saved = onSave({
+      name: form.name.trim(),
+      englishName: form.englishName.trim(),
+      city: form.city.trim(),
+      avatar: form.avatar,
+      bio: form.bio.trim(),
+      interests: normalizeInterests(form.interestsText.split(/[、，,\n]+/)),
+      pronouns: form.pronouns.trim(),
+    })
+    if (!saved) setFormError('无法保存资料，请检查浏览器存储设置或尝试较小的头像。')
+  }
+
+  return <Modal onClose={onClose} size="large">
+    <ModalHeader eyebrow="个人空间" title="编辑个人资料" onClose={onClose} />
+    <form className="modal-form profile-edit-form" onSubmit={save}>
+      <div className="profile-avatar-editor">
+        <img src={form.avatar} alt="头像预览" />
+        <div>
+          <b>个人头像</b>
+          <small>图片会自动缩小后保存在当前浏览器。</small>
+          <button type="button" className="button button-outline button-small" disabled={readingAvatar} onClick={() => avatarInput.current?.click()}>{readingAvatar ? '正在处理头像…' : '更换头像'}</button>
+          <input ref={avatarInput} type="file" accept="image/*" hidden onChange={(event) => { void chooseAvatar(event.target.files?.[0]); event.target.value = '' }} />
+          {avatarError && <span className="profile-form-error" role="alert">{avatarError}</span>}
+        </div>
+      </div>
+      <div className="form-two-col"><label>昵称<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} maxLength={24} required /></label><label>英文名<input value={form.englishName} onChange={(event) => setForm({ ...form, englishName: event.target.value })} maxLength={40} /></label></div>
+      <div className="form-two-col"><label>所在城市<input value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} placeholder="例如 深圳 · 南山" maxLength={60} required /></label><label>称谓<select value={form.pronouns} onChange={(event) => setForm({ ...form, pronouns: event.target.value })}><option>她</option><option>他</option><option>TA</option><option>不显示</option></select></label></div>
+      <label>个人介绍<textarea value={form.bio} onChange={(event) => setForm({ ...form, bio: event.target.value })} placeholder="介绍一下你自己和喜欢的事…" rows={3} maxLength={120} /><small className="profile-char-count">{form.bio.length}/120</small></label>
+      <label>兴趣标签<textarea value={form.interestsText} onChange={(event) => setForm({ ...form, interestsText: event.target.value })} placeholder="用顿号或逗号分隔，最多 10 个" rows={2} maxLength={160} /></label>
+      {formError && <p className="profile-form-error" role="alert">{formError}</p>}
+      <div className="modal-actions"><button type="button" className="button button-text" onClick={onClose}>取消</button><button className="button button-dark" type="submit" disabled={readingAvatar}>保存资料 <Check size={15} /></button></div>
+    </form>
+  </Modal>
 }
 
 function EventModal({ event, community, onClose, onRegister }: { event: EventItem; community?: Community; onClose: () => void; onRegister: (id: number) => void }) {

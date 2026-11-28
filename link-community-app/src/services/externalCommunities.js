@@ -49,6 +49,7 @@ export function createExternalCommunity(input, now = new Date().toISOString()) {
 
   const name = typeof input.name === 'string' ? input.name.trim() : ''
   const description = typeof input.description === 'string' ? input.description.trim() : ''
+  const discovery = normalizeDiscoveryMetadata(input.discovery)
   return {
     id: input.id,
     ownerId: input.ownerId,
@@ -60,10 +61,13 @@ export function createExternalCommunity(input, now = new Date().toISOString()) {
     externalUrl: validation.url,
     connectionStatus: 'link_saved',
     permissionScope: [],
-    profileSource: name || description ? 'user' : 'unavailable',
+    profileSource: ['user', 'platform', 'web'].includes(input.profileSource)
+      ? input.profileSource
+      : name || description ? 'user' : 'unavailable',
     isDemo: false,
     createdAt: now,
     updatedAt: now,
+    ...(discovery ? { discovery } : {}),
   }
 }
 
@@ -117,7 +121,26 @@ function isValidStoredRecord(record) {
   if (!['telegram', 'discord', 'whatsapp', 'other'].includes(record.platform)) return false
   if (!['link_saved', 'authorization_required', 'authorized', 'unavailable'].includes(record.connectionStatus)) return false
   if (typeof record.name !== 'string' || typeof record.description !== 'string' || !Array.isArray(record.permissionScope)) return false
+  if (record.discovery !== undefined && !normalizeDiscoveryMetadata(record.discovery)) return false
   return validateExternalLink(record.externalUrl).ok
+}
+
+function normalizeDiscoveryMetadata(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const allowed = new Set(['publicly_discoverable', 'public_content_accessible', 'authorization_required', 'unavailable_or_expired'])
+  if (!allowed.has(value.accessibility)) return undefined
+  const list = (entries, maximum) => Array.isArray(entries)
+    ? entries.filter((entry) => typeof entry === 'string').slice(0, maximum).map((entry) => entry.trim().slice(0, 180)).filter(Boolean)
+    : []
+  return {
+    location: typeof value.location === 'string' ? value.location.trim().slice(0, 180) : null,
+    interests: list(value.interests, 8),
+    languages: list(value.languages, 6),
+    accessibility: value.accessibility,
+    summary: typeof value.summary === 'string' ? value.summary.trim().slice(0, 180) : null,
+    publicEvents: list(value.publicEvents, 5),
+    discoveredAt: typeof value.discoveredAt === 'string' ? value.discoveredAt.slice(0, 40) : null,
+  }
 }
 
 function unavailable(operation) {

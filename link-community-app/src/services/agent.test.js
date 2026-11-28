@@ -21,3 +21,51 @@ test('event mock respects budget and retains the selected date and venue', async
   assert.match(plan.promo, /2026-12-12.*南山/)
   assert.ok(Math.abs(plan.budget.reduce((sum, item) => sum + item.amount, 0) - 159.91) < 0.00001)
 })
+
+test('agent client sends conversation context and only user-saved external community links', async () => {
+  const { agentService } = await import('./agent.ts')
+  let request
+  const result = await agentService.ask({
+    task: 'communities',
+    message: '近期有哪些活动？',
+    history: [{ role: 'user', content: '你好' }],
+    communities: [
+      { platform: 'telegram', name: '摄影小组', externalUrl: 'https://t.me/+invite', id: 'one', ownerId: 'user', externalCommunityId: null, description: '', avatarUrl: null, connectionStatus: 'link_saved', permissionScope: [], profileSource: 'user', isDemo: false, createdAt: '', updatedAt: '' },
+      { platform: 'other', name: '其他社群', externalUrl: 'https://example.com/group', id: 'two', ownerId: 'user', externalCommunityId: null, description: '', avatarUrl: null, connectionStatus: 'link_saved', permissionScope: [], profileSource: 'user', isDemo: false, createdAt: '', updatedAt: '' },
+    ],
+  }, async (url, options) => {
+    request = { url, body: JSON.parse(options.body) }
+    return Response.json({ task: 'communities', answer: '找到公开信息。', sources: [] })
+  })
+
+  assert.equal(request.url, '/api/agent')
+  assert.equal(request.body.message, '近期有哪些活动？')
+  assert.deepEqual(request.body.communities, [{ platform: 'telegram', name: '摄影小组', url: 'https://t.me/+invite' }])
+  assert.equal(result.answer, '找到公开信息。')
+})
+
+test('event plan request sends confirmed date and venue to the AI service', async () => {
+  const { agentService } = await import('./agent.ts')
+  let requestBody
+  await agentService.plan({
+    eventType: '漫展', participants: 12, budget: 3000, city: '香港', date: '下周六', location: '铜锣湾',
+  }, async (_url, options) => {
+    requestBody = JSON.parse(options.body)
+    return new Response(JSON.stringify({
+      task: 'plan',
+      result: {
+        lead: '一场轻松的漫展主题聚会。',
+        timeline: [
+          { time: '14:00', title: '集合', description: '互相认识。' },
+          { time: '14:30', title: '主题交流', description: '分享喜欢的作品。' },
+          { time: '16:00', title: '合照', description: '拍照并交流。' },
+        ],
+        budget: [{ label: '场地', amount: 2000 }, { label: '物料', amount: 1000 }],
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  })
+  assert.deepEqual(requestBody, {
+    task: 'plan',
+    input: { eventType: '漫展', participants: 12, budget: 3000, city: '香港', date: '下周六', location: '铜锣湾' },
+  })
+})

@@ -14,11 +14,22 @@ export type ExternalCommunity = {
   externalUrl: string
   connectionStatus: ExternalConnectionStatus
   permissionScope: string[]
-  profileSource: 'user' | 'platform' | 'unavailable'
+  profileSource: 'user' | 'platform' | 'web' | 'unavailable'
   isDemo: boolean
   createdAt: string
   updatedAt: string
   lastSyncAt?: string
+  discovery?: CommunityDiscoveryMetadata
+}
+
+export type CommunityDiscoveryMetadata = {
+  location: string | null
+  interests: string[]
+  languages: string[]
+  accessibility: 'publicly_discoverable' | 'public_content_accessible' | 'authorization_required' | 'unavailable_or_expired'
+  summary: string | null
+  publicEvents: string[]
+  discoveredAt: string | null
 }
 
 export type ExternalCommunityContent = {
@@ -70,7 +81,7 @@ export const externalCommunityStorageKey: string
 export function externalContentStorageKey(communityId: string): string
 export function detectPlatform(url: string): ExternalPlatform
 export function validateExternalLink(url: string): LinkValidation
-export function createExternalCommunity(input: { id: string; ownerId: string; url: string; name?: string; description?: string }, now?: string): ExternalCommunity
+export function createExternalCommunity(input: { id: string; ownerId: string; url: string; name?: string; description?: string; profileSource?: 'user' | 'platform' | 'web'; discovery?: CommunityDiscoveryMetadata }, now?: string): ExternalCommunity
 export function readExternalCommunities(storage: Storage, ownerId: string): ExternalCommunity[]
 export function saveExternalCommunity(storage: Storage, community: ExternalCommunity): void
 export function hasExternalCommunityUrl(storage: Storage, ownerId: string, url: string): boolean
