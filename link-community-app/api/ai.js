@@ -1,4 +1,4 @@
-import { AiRequestError, executeAiTask } from './ai-core.js'
+import { AiRequestError, DEFAULT_AIPING_MODEL, executeAiTask } from './ai-core.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -8,7 +8,7 @@ export default async function handler(req, res) {
   try {
     const result = await executeAiTask(req.body, {
       apiKey: process.env.AIPING_API_KEY,
-      model: process.env.AIPING_MODEL,
+      model: process.env.AIPING_MODEL || DEFAULT_AIPING_MODEL,
     })
     return res.status(200).json(result)
   } catch (error) {

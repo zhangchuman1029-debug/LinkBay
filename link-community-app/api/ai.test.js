@@ -58,7 +58,8 @@ test('AI endpoint returns task and validated result on success', async () => {
   const previousModel = process.env.AIPING_MODEL
   const previousFetch = globalThis.fetch
   process.env.AIPING_API_KEY = 'test-key'
-  process.env.AIPING_MODEL = 'test-model'
+  delete process.env.AIPING_MODEL
+  let requestedModel
   const plan = {
     lead: '沿街漫步，留时间认识彼此。',
     timeline: [
@@ -68,7 +69,10 @@ test('AI endpoint returns task and validated result on success', async () => {
     ],
     budget: [{ label: '场地饮品', amount: 240 }, { label: '物料', amount: 160 }],
   }
-  globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] }))
+  globalThis.fetch = async (_url, options) => {
+    requestedModel = JSON.parse(options.body).model
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] }))
+  }
 
   try {
     await handler({ method: 'POST', body: { task: 'plan', input: { eventType: '城市漫步', participants: 12, budget: 500, city: '深圳' } } }, response)
@@ -82,4 +86,5 @@ test('AI endpoint returns task and validated result on success', async () => {
 
   assert.equal(response.statusCode, 200)
   assert.deepEqual(response.body, { task: 'plan', result: plan })
+  assert.equal(requestedModel, 'DeepSeek-R1-0528')
 })

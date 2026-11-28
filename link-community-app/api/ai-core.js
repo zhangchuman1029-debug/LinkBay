@@ -1,4 +1,5 @@
 const AIPING_CHAT_URL = 'https://aiping.cn/api/v1/chat/completions'
+export const DEFAULT_AIPING_MODEL = 'DeepSeek-R1-0528'
 const MAX_REQUEST_BYTES = 16 * 1024
 const MAX_TEXT_LENGTH = 180
 const ALLOWED_CITIES = new Set(['深圳', '香港', '广州', '澳门'])
